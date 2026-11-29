@@ -30,7 +30,7 @@ Verifier.py checks hashes.
 <!-- nothing here -->
 
 ## Rollouts on Hugging Face
-https://huggingface.co/datasets/ARGUS-Benchmark/submissions/discussions/3
+https://huggingface.co/datasets/argus-benchmark/submissions/discussions/3
 
 ## Notes (optional)
 """

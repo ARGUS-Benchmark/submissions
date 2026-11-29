@@ -42,7 +42,7 @@ def test_check_happy_path(repo, tmp_path, fake_hf):
     r0 = rep["rollouts"][0]
     assert r0["label"] is True and r0["calls"] == 2 and r0["bytes"] > 0 and r0["verdict"] is None
     assert r0["viewer_url"] == ("https://argus-benchmark.github.io/submissions/viewer/?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2F"
-                                f"ARGUS-Benchmark%2Fsubmissions%2Fresolve%2F{OTHER_SHA}%2Ffixture_task%2Frollouts%2Frollout_01.jsonl")
+                                f"argus-benchmark%2Fsubmissions%2Fresolve%2F{OTHER_SHA}%2Ffixture_task%2Frollouts%2Frollout_01.jsonl")
     assert rep["sampled"] is False and rep["task"] == "fixture_task"
     assert md.startswith(MARKER) and "PASSED" in md
     assert (out / "rollouts.csv").read_text().count("\n") == 3
@@ -85,15 +85,15 @@ def test_check_missing_required_file(repo, tmp_path, fake_hf, name):
 
 
 def test_check_bad_hf_link(repo, tmp_path, fake_hf):
-    edit_readme(repo, "https://huggingface.co/datasets/ARGUS-Benchmark/submissions/discussions/3", "see my upload")
+    edit_readme(repo, "https://huggingface.co/datasets/argus-benchmark/submissions/discussions/3", "see my upload")
     rep, _, _ = run_check(repo, tmp_path)
     assert rep["ok"] is False and "discussions/" in "\n".join(failed(rep)[0]["details"])
 
 
 def test_check_wrong_hf_repo(repo, tmp_path, fake_hf):
-    edit_readme(repo, "ARGUS-Benchmark/submissions/discussions/3", "me/mine/discussions/3")
+    edit_readme(repo, "argus-benchmark/submissions/discussions/3", "me/mine/discussions/3")
     rep, _, _ = run_check(repo, tmp_path)
-    assert rep["ok"] is False and "ARGUS-Benchmark/submissions" in "\n".join(failed(rep)[0]["details"])
+    assert rep["ok"] is False and "argus-benchmark/submissions" in "\n".join(failed(rep)[0]["details"])
 
 
 def test_check_pr_number_unknown(repo, tmp_path, fake_hf):
