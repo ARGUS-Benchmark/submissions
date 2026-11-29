@@ -6,7 +6,7 @@ from argus_ci import MARKER, report
 
 def _result(n=2, **kw):
     rows = [{"file": f"rollout_{i:05d}.jsonl", "label": i % 2 == 0, "calls": 12, "bytes": 123456 + i, "verdict": None,
-             "viewer_url": f"https://argus-benchmark.github.io/submissions/viewer/?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fargus-benchmark%2Fsubmissions%2Fresolve%2F{'a' * 40}%2Ftask%2Frollouts%2Frollout_{i:05d}.jsonl"}
+             "viewer_url": f"https://argus-benchmark.github.io/task-submissions/viewer/?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fargus-benchmark%2Fsubmissions%2Fresolve%2F{'a' * 40}%2Ftask%2Frollouts%2Frollout_{i:05d}.jsonl"}
             for i in range(n)]
     r = {"task": "task", "ok": True, "checks": [{"name": "Scope", "ok": True, "details": []}, {"name": "Form", "ok": True, "details": []}],
          "hf_sha": "a" * 40, "rollouts": rows, "sampled": False, "notes": []}

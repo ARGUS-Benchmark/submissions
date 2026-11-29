@@ -10,7 +10,7 @@ MAX_ROWS = 300
 MAX_DETAILS = 40
 MAX_NOTES = 40
 MAX_LINE = 600
-_VIEWER = re.compile(r"^https://argus-benchmark\.github\.io/submissions/viewer/\?url=[A-Za-z0-9%._~-]+$")
+_VIEWER = re.compile(r"^https://argus-benchmark\.github\.io/task-submissions/viewer/\?url=[A-Za-z0-9%._~-]+$")
 
 
 FOOTER = "To re-run: edit this issue (for example after uploading again and pasting the new link)."

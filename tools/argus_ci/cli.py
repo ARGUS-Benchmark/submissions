@@ -529,7 +529,7 @@ def main(argv=None):
     dc.add_argument("--pr", required=True, help="number of the review pull request on GitHub")
     dc.add_argument("--issue-body", required=True, help="file with the issue body")
     dc.add_argument("--readme", help="tasks/<name>/README.md on main (merged case): holds the pinned commit")
-    dc.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ARGUS-Benchmark/submissions"))
+    dc.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ARGUS-Benchmark/task-submissions"))
     dc.add_argument("--out", required=True, help="the comment to post")
     dc.add_argument("--out-outcome", help="gets one word: accepted, rejected or problem")
     dc.set_defaults(fn=decide.cmd_decide)

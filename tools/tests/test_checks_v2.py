@@ -180,14 +180,14 @@ def test_real_user_exists_never_touches_the_network_for_bad_names_and_maps_error
 
 def test_report_has_viewer_link_under_the_count(tmp_path, fake_hf):
     rep, md, _ = run_check(tmp_path)
-    line = f"Browse all rollouts in the viewer: https://argus-benchmark.github.io/submissions/viewer/?hf={OTHER_SHA}/fixture_task"
+    line = f"Browse all rollouts in the viewer: https://argus-benchmark.github.io/task-submissions/viewer/?hf={OTHER_SHA}/fixture_task"
     assert line in md
     lines = md.splitlines()
     assert "rollouts checked" in lines[lines.index(line) - 2]
 
 
 def test_no_viewer_link_for_a_bad_name_or_sha():
-    assert hf.viewer_browse_url("a" * 40, "ok_name.1") == "https://argus-benchmark.github.io/submissions/viewer/?hf=" + "a" * 40 + "/ok_name.1"
+    assert hf.viewer_browse_url("a" * 40, "ok_name.1") == "https://argus-benchmark.github.io/task-submissions/viewer/?hf=" + "a" * 40 + "/ok_name.1"
     assert hf.viewer_browse_url("a" * 39, "x") is None and hf.viewer_browse_url("a" * 40, "../x") is None and hf.viewer_browse_url(None, "x") is None
     r = {"task": "x/../y", "ok": True, "checks": [], "hf_sha": "a" * 40, "sampled": False, "notes": [],
          "rollouts": [{"file": "r.jsonl", "label": True, "calls": 1, "bytes": 1, "verdict": None, "viewer_url": None}]}

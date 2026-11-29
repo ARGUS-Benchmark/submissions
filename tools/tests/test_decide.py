@@ -4,7 +4,7 @@ import pytest
 from argus_ci import cli, decide, form, review
 from conftest import OTHER_SHA, issue_body
 
-REPO = "ARGUS-Benchmark/submissions"
+REPO = "ARGUS-Benchmark/task-submissions"
 GH_PR = f"https://github.com/{REPO}/pull/9"
 
 

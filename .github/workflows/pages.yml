@@ -39,7 +39,7 @@ jobs:
           <title>ARGUS submissions</title>
           <h1>ARGUS submissions</h1>
           <ul>
-            <li><a href="https://github.com/ARGUS-Benchmark/submissions">Submissions repository</a></li>
+            <li><a href="https://github.com/ARGUS-Benchmark/task-submissions">Submissions repository</a></li>
             <li><a href="viewer/">Rollout viewer</a></li>
           </ul>
           HTML

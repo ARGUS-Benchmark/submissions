@@ -248,10 +248,10 @@ def test_pip_failure_shows_the_end_of_pips_output_and_the_run(tmp_path):
     (tmp_path / "report.json").write_text(json.dumps(rep))
     err = "\n".join(f"line {i}" for i in range(40)) + "\nERROR: No matching distribution found for numpyy\n"
     (tmp_path / "v.json").write_text(json.dumps({"install_failed": True, "install_error": err}))
-    url = finalize.run_url_from_env({"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "ARGUS-Benchmark/submissions", "GITHUB_RUN_ID": "123"})
+    url = finalize.run_url_from_env({"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "ARGUS-Benchmark/task-submissions", "GITHUB_RUN_ID": "123"})
     md, state, _ = finalize.finalize(tmp_path / "report.json", tmp_path / "v.json", url)
     assert state == "failure" and "No matching distribution found for numpyy" in md and "line 26" in md and "line 25" not in md
-    assert "https://github.com/ARGUS-Benchmark/submissions/actions/runs/123" in md
+    assert "https://github.com/ARGUS-Benchmark/task-submissions/actions/runs/123" in md
 
 
 def test_run_url_is_validated():

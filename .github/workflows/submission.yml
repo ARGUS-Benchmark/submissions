@@ -122,7 +122,7 @@ jobs:
         run: |
           set -o pipefail
           python -m venv "$RUNNER_TEMP/vv"
-          "$RUNNER_TEMP/vv/bin/pip" install argus-bench "argus-ci @ git+https://github.com/ARGUS-Benchmark/submissions@main#subdirectory=tools"
+          "$RUNNER_TEMP/vv/bin/pip" install argus-bench "argus-ci @ git+https://github.com/ARGUS-Benchmark/task-submissions@main#subdirectory=tools"
           "$RUNNER_TEMP/vv/bin/pip" install -r verify-input/verifier-requirements.txt 2>&1 | tee "$RUNNER_TEMP/pip.log"
 
       - name: Record a failed install

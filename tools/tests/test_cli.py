@@ -43,7 +43,7 @@ def test_check_happy_path(tmp_path, fake_hf):
     assert [r["file"] for r in rep["rollouts"]] == ["rollout_01.jsonl", "rollout_02.jsonl"]
     r0 = rep["rollouts"][0]
     assert r0["label"] is True and r0["calls"] == 2 and r0["bytes"] > 0 and r0["verdict"] is None
-    assert r0["viewer_url"] == ("https://argus-benchmark.github.io/submissions/viewer/?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2F"
+    assert r0["viewer_url"] == ("https://argus-benchmark.github.io/task-submissions/viewer/?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2F"
                                 f"argus-benchmark%2Fsubmissions%2Fresolve%2F{OTHER_SHA}%2Ffixture_task%2Frollouts%2Frollout_01.jsonl")
     assert rep["sampled"] is False and rep["task"] == "fixture_task"
     assert rep["labels"] == {"rollout_01.jsonl": True, "rollout_02.jsonl": False} and rep["rollout_files"] == ["rollout_01.jsonl", "rollout_02.jsonl"]

@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Upload your task folder to Hugging Face first, then fill in this form. The steps are in the
-        [README](https://github.com/ARGUS-Benchmark/submissions#submit-in-5-steps). CI checks your submission and comments here within minutes.
+        [README](https://github.com/ARGUS-Benchmark/task-submissions#submit-in-5-steps). CI checks your submission and comments here within minutes.
         To fix a problem, edit this issue.
   - type: input
     id: task_name

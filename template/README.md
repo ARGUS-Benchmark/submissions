@@ -1,6 +1,6 @@
 # Task folder template
 
-Copy this folder, rename it to your task name, and upload it to Hugging Face. See the [README](https://github.com/ARGUS-Benchmark/submissions#submit-in-5-steps) for the steps.
+Copy this folder, rename it to your task name, and upload it to Hugging Face. See the [README](https://github.com/ARGUS-Benchmark/task-submissions#submit-in-5-steps) for the steps.
 
 Your folder on Hugging Face looks like this:
 

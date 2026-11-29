@@ -34,7 +34,7 @@ Once you have your rollouts, everything can be done in a browser. You do not nee
      hf upload argus-benchmark/submissions ./<task_name> <task_name> --repo-type dataset --create-pr
      ```
      This creates a draft pull request on Hugging Face. That is fine: CI and the maintainers accept a draft.
-4. **Open a GitHub issue.** Use the form "ARGUS task submission": https://github.com/ARGUS-Benchmark/submissions/issues/new?template=submission.yml
+4. **Open a GitHub issue.** Use the form "ARGUS task submission": https://github.com/ARGUS-Benchmark/task-submissions/issues/new?template=submission.yml
    Fill in every field and paste the Hugging Face link into "Rollouts on Hugging Face". The "Task name" must be the same as the folder name on Hugging Face.
    Give the model as two fields: "Model" (its Hugging Face id, for example `Qwen/Qwen3-8B`) and "Model revision" (the full 40-character commit hash from the model's page).
    "Reviewer GitHub usernames" are one or more authors who agree to review other submissions if we receive many (separate them with commas or spaces, with or without @).
