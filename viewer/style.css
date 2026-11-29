@@ -86,4 +86,15 @@ h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
 .ctx { font-size: 13px; color: var(--warn); background: var(--warn-bg); padding: 4px 10px; border-radius: 6px; margin-bottom: 8px; }
 .more { display: block; margin: 16px auto; }
 .dropmask { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg) 85%, transparent); display: grid; place-items: center; font-size: 22px; font-weight: 600; border: 3px dashed var(--accent); z-index: 10; }
+.browse { max-width: 860px; margin: 0 auto; padding: 16px; }
+.browse h2 { margin: 0 0 10px; font-size: 16px; overflow-wrap: anywhere; }
+.browse-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }
+.browse-tools input, .browse-tools select { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.browse-tools input { flex: 1 1 200px; min-width: 0; }
+.browse-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.browse-list li { padding: 7px 12px; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; }
+.browse-list li:first-child { border-top: 0; }
+.browse-list a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; flex: 1 1 auto; font-family: var(--mono); font-size: 13px; }
+.browse-list a:hover { text-decoration: underline; }
+.back { margin-left: auto; }
 [hidden] { display: none !important; }

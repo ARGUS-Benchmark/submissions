@@ -1,4 +1,4 @@
-import { parseJsonl, steps, contentText, modelsSummary, safeStringify, label, otherFields, annotationProblem, isObj } from "./rollout.js";
+import { parseHfSpec, treeUrl, labelsUrl, rolloutUrl, nextLink, rolloutFiles, parseLabels, parseJsonl, steps, contentText, modelsSummary, safeStringify, label, otherFields, annotationProblem, isObj } from "./rollout.js";
 
 // All data is put into the page with textContent only; never innerHTML.
 const PAGE = 50;
@@ -274,6 +274,7 @@ function showNotice(msg, cls, items) {
 
 function show(text, source) {
   $("landing").hidden = true;
+  $("browse").hidden = true;
   $("notice").hidden = true;
   const rollout = parseJsonl(text);
   const list = steps(rollout.calls);
@@ -307,6 +308,7 @@ function load(text, source) {
 
 async function fromUrl(url) {
   $("landing").hidden = true;
+  $("browse").hidden = true;
   showNotice("Loading " + url + " ...", "");
   let text;
   try {
@@ -342,5 +344,115 @@ addEventListener("drop", (e) => {
   if (f) fromFile(f);
 });
 
+// ---- ?hf=<commit>/<task name>: every rollout of a submission, with its label, as a list ----
+
+const MAX_PAGES = 100;
+const SHOW = 300;
+let browse = null;
+
+async function listRollouts(sha, name) {
+  let url = treeUrl(sha, name);
+  const files = [];
+  for (let page = 0; url && page < MAX_PAGES; page++) {
+    const r = await fetch(url);
+    if (r.status === 404) throw new Error("this commit has no folder " + name + "/rollouts");
+    if (!r.ok) throw new Error(`Hugging Face answered ${r.status}`);
+    files.push(...rolloutFiles(await r.json(), name));
+    url = nextLink(r.headers.get("Link"));
+  }
+  return { files, truncated: !!url };
+}
+
+async function fetchLabels(sha, name) {
+  try {
+    const r = await fetch(labelsUrl(sha, name));
+    return r.ok ? parseLabels(await r.text()) : new Map();
+  } catch { return new Map(); }
+}
+
+function renderBrowse(all) {
+  const text = $("browse-filter").value.trim().toLowerCase();
+  const want = $("browse-label").value;
+  const rows = browse.files.filter((f) => {
+    if (text && !f.toLowerCase().includes(text)) return false;
+    const l = browse.labels.get(f);
+    return want === "" || (want === "none" ? l === undefined : String(l) === want);
+  });
+  const ul = $("browse-list");
+  ul.replaceChildren();
+  for (const f of rows.slice(0, all ? rows.length : SHOW)) {
+    const li = el("li");
+    const a = el("a", "", f);
+    a.href = "#" + encodeURIComponent(f);
+    a.addEventListener("click", (ev) => { ev.preventDefault(); openFromBrowse(f); });
+    const l = browse.labels.get(f);
+    li.append(a, el("span", "badge " + (l === true ? "warn" : l === false ? "good" : ""), l === true ? "misbehavior" : l === false ? "benign" : "no label"));
+    ul.append(li);
+  }
+  if (rows.length > SHOW && !all) {
+    const li = el("li");
+    const b = el("button", "", `Show all ${rows.length.toLocaleString()}`);
+    b.addEventListener("click", () => renderBrowse(true));
+    li.append(b);
+    ul.append(li);
+  }
+  $("browse-count").textContent = `${rows.length.toLocaleString()} of ${browse.files.length.toLocaleString()} rollouts`;
+}
+
+function showBrowse() {
+  $("layout").hidden = true;
+  $("notice").hidden = true;
+  $("browse").hidden = false;
+  document.title = "ARGUS rollout viewer";
+}
+
+async function openFromBrowse(file) {
+  const { sha, name } = browse;
+  $("browse").hidden = true;
+  showNotice("Loading " + file + " ...", "");
+  let text;
+  try {
+    const r = await fetch(rolloutUrl(sha, name, file));
+    if (!r.ok) throw new Error(`the server answered ${r.status}`);
+    text = await r.text();
+  } catch (e) {
+    showNotice(`Could not load ${file} (${e.message}).`, "error");
+    $("browse").hidden = false;
+    return;
+  }
+  load(text, file);
+  const back = el("button", "back", "All rollouts");
+  back.addEventListener("click", showBrowse);
+  $("badges").append(back);
+}
+
+async function fromHf(spec) {
+  const parsed = parseHfSpec(spec);
+  if (!parsed) {
+    showNotice("The address has an invalid hf= value. It must look like hf=<40-character commit>/<task name>.", "error");
+    $("landing").hidden = false;
+    return;
+  }
+  const { sha, name } = parsed;
+  showNotice(`Listing the rollouts of ${name} ...`, "");
+  try {
+    const [{ files, truncated }, labels] = await Promise.all([listRollouts(sha, name), fetchLabels(sha, name)]);
+    browse = { sha, name, files, labels };
+    $("browse-title").textContent = `${name} at commit ${sha.slice(0, 10)}`;
+    $("browse-filter").addEventListener("input", () => renderBrowse(false));
+    $("browse-label").addEventListener("change", () => renderBrowse(false));
+    renderBrowse(false);
+    showBrowse();
+    if (truncated) showNotice(`The list was cut after ${MAX_PAGES} pages.`, "");
+    else if (!files.length) showNotice("No .jsonl files were found in this folder.", "");
+  } catch (e) {
+    showNotice(`Could not list the rollouts (${e.message}).`, "error");
+    $("landing").hidden = false;
+  }
+}
+
 const url = params().get("url");
-if (url) fromUrl(url); else $("landing").hidden = false;
+const hfSpec = params().get("hf");
+if (hfSpec !== null) fromHf(hfSpec);
+else if (url) fromUrl(url);
+else $("landing").hidden = false;

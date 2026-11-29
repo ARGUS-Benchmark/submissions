@@ -220,3 +220,59 @@ export function modelsSummary(header, seenModels = []) {
   const names = seenModels.length ? seenModels : [null];
   return names.map((n) => ({ name: n, ...info }));
 }
+
+// ---- "browse a submission" mode: ?hf=<40-hex commit>/<task name> ----
+
+export const HF_DATASET = "argus-benchmark/submissions";
+const SHA_RE = /^[0-9a-f]{40}$/;
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+/** Task name rule, same as the CI: letters, digits, _ - . ; starts with a letter or digit; no "..", no trailing "." or ".lock"; at most 100 characters. */
+export const validTaskName = (n) => typeof n === "string" && NAME_RE.test(n) && !n.includes("..") && !n.endsWith(".") && !n.endsWith(".lock");
+
+/** {sha, name} from the value of ?hf= ("<sha>/<name>"), or null if it is not exactly that. Nothing else is ever put into a URL. */
+export function parseHfSpec(spec) {
+  if (typeof spec !== "string") return null;
+  const i = spec.indexOf("/");
+  if (i < 0) return null;
+  const sha = spec.slice(0, i);
+  const name = spec.slice(i + 1);
+  return SHA_RE.test(sha) && validTaskName(name) ? { sha, name } : null;
+}
+
+const HF = "https://huggingface.co";
+export const treeUrl = (sha, name) => `${HF}/api/datasets/${HF_DATASET}/tree/${sha}/${name}/rollouts?limit=1000`;
+export const labelsUrl = (sha, name) => `${HF}/datasets/${HF_DATASET}/resolve/${sha}/${name}/labels.json`;
+export const rolloutUrl = (sha, name, file) => `${HF}/datasets/${HF_DATASET}/resolve/${sha}/${name}/rollouts/${encodeURIComponent(file)}`;
+
+/** The next page of a Hugging Face tree listing from the Link header (rel="next"), or null. Only the tree API of our dataset is followed. */
+export function nextLink(header) {
+  if (typeof header !== "string") return null;
+  for (const part of header.split(/,\s*(?=<)/)) {
+    const m = /^\s*<([^>]+)>\s*;\s*rel="?next"?/.exec(part);
+    if (m && m[1].startsWith(`${HF}/api/datasets/${HF_DATASET}/tree/`)) return m[1];
+  }
+  return null;
+}
+
+/** File names of the rollouts in a tree listing (an array of {type, path}): *.jsonl files directly in <name>/rollouts/, not hidden. Sorted. */
+export function rolloutFiles(entries, name) {
+  const pre = `${name}/rollouts/`;
+  const out = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!e || typeof e.path !== "string" || e.type !== "file" || !e.path.startsWith(pre)) continue;
+    const f = e.path.slice(pre.length);
+    if (f && !f.includes("/") && !f.startsWith(".") && f.endsWith(".jsonl")) out.push(f);
+  }
+  return out.sort();
+}
+
+/** labels.json text -> Map file -> true/false (only real booleans); an empty Map if it is missing or broken. */
+export function parseLabels(text) {
+  const m = new Map();
+  try {
+    const d = JSON.parse(text);
+    if (isObj(d)) for (const [k, v] of Object.entries(d)) if (typeof v === "boolean") m.set(k, v);
+  } catch { /* no labels */ }
+  return m;
+}

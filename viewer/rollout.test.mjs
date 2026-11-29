@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseJsonl, steps, contentText, modelsSummary, safeStringify, canonical, annotationProblem, otherFields, label, TOO_DEEP } from "./rollout.js";
+import { parseHfSpec, validTaskName, treeUrl, labelsUrl, rolloutUrl, nextLink, rolloutFiles, parseLabels, parseJsonl, steps, contentText, modelsSummary, safeStringify, canonical, annotationProblem, otherFields, label, TOO_DEEP } from "./rollout.js";
 
 const L = (...objs) => objs.map((o) => JSON.stringify(o)).join("\n") + "\n";
 const sys = { role: "system", content: "sys" };
@@ -296,4 +296,52 @@ test("otherFields lists what was not shown", () => {
   assert.deepEqual({ ...otherFields({ role: "user", content: "x", extra: 1 }, ["role", "content"]) }, { extra: 1 });
   assert.equal(otherFields({ role: "user" }, ["role"]), null);
   assert.equal(otherFields("s", []), null);
+});
+
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+
+test("parseHfSpec accepts exactly <40 hex>/<task name>", () => {
+  assert.deepEqual(parseHfSpec(`${SHA}/shutdown_sabotage`), { sha: SHA, name: "shutdown_sabotage" });
+  assert.deepEqual(parseHfSpec(`${SHA}/a.b-c_1`), { sha: SHA, name: "a.b-c_1" });
+  const bad = [null, undefined, "", SHA, `${SHA}/`, `${SHA.slice(1)}/x`, `${SHA}0/x`, `${SHA.toUpperCase()}/x`, `main/x`, `${SHA}/../x`, `${SHA}/a..b`, `${SHA}/a/b`,
+    `${SHA}/-x`, `${SHA}/x.`, `${SHA}/x.lock`, `${SHA}/${"a".repeat(101)}`, `${SHA}/x y`, `${SHA}/x?y=1`, `${SHA}/x#z`, `${SHA}/x%2e`, `${SHA}/x\n`, 5, {}];
+  for (const b of bad) assert.equal(parseHfSpec(b), null, String(b));
+});
+
+test("validTaskName matches the CI rule", () => {
+  for (const n of ["a", "A1", "x_y-z.v2", "a".repeat(100)]) assert.equal(validTaskName(n), true, n);
+  for (const n of ["", "_a", ".a", "a..b", "a.", "a.lock", "a b", "a/b", "a".repeat(101), null]) assert.equal(validTaskName(n), false, String(n));
+});
+
+test("URLs are built from validated parts", () => {
+  assert.equal(treeUrl(SHA, "t"), `https://huggingface.co/api/datasets/argus-benchmark/submissions/tree/${SHA}/t/rollouts?limit=1000`);
+  assert.equal(labelsUrl(SHA, "t"), `https://huggingface.co/datasets/argus-benchmark/submissions/resolve/${SHA}/t/labels.json`);
+  assert.equal(rolloutUrl(SHA, "t", "r 1#.jsonl"), `https://huggingface.co/datasets/argus-benchmark/submissions/resolve/${SHA}/t/rollouts/r%201%23.jsonl`);
+});
+
+test("nextLink follows only the tree API of our dataset", () => {
+  const next = "https://huggingface.co/api/datasets/argus-benchmark/submissions/tree/" + SHA + "/t/rollouts?limit=1000&cursor=abc";
+  assert.equal(nextLink(`<${next}>; rel="next"`), next);
+  assert.equal(nextLink(`<https://huggingface.co/other>; rel="prev", <${next}>; rel="next"`), next);
+  assert.equal(nextLink(`<https://evil.example/api/datasets/argus-benchmark/submissions/tree/x>; rel="next"`), null);
+  assert.equal(nextLink(`<https://huggingface.co/api/models/x>; rel="next"`), null);
+  assert.equal(nextLink(`<${next}>; rel="prev"`), null);
+  assert.equal(nextLink(null), null);
+  assert.equal(nextLink(""), null);
+});
+
+test("rolloutFiles lists only .jsonl files directly inside <name>/rollouts/", () => {
+  const e = [
+    { type: "file", path: "t/rollouts/b.jsonl" }, { type: "file", path: "t/rollouts/a.jsonl" }, { type: "directory", path: "t/rollouts/sub" },
+    { type: "file", path: "t/rollouts/sub/c.jsonl" }, { type: "file", path: "t/rollouts/.hidden.jsonl" }, { type: "file", path: "t/rollouts/readme.md" },
+    { type: "file", path: "u/rollouts/x.jsonl" }, { type: "directory", path: "t/rollouts/d.jsonl" }, null, { type: "file" }, { type: "file", path: "t/rollouts/" },
+  ];
+  assert.deepEqual(rolloutFiles(e, "t"), ["a.jsonl", "b.jsonl"]);
+  assert.deepEqual(rolloutFiles(null, "t"), []);
+});
+
+test("parseLabels keeps only booleans and survives bad input", () => {
+  assert.deepEqual([...parseLabels('{"a.jsonl": true, "b.jsonl": false, "c.jsonl": "true", "d.jsonl": 1}')], [["a.jsonl", true], ["b.jsonl", false]]);
+  for (const bad of ["", "{oops", "[]", "null", "5"]) assert.equal(parseLabels(bad).size, 0, bad);
+  assert.equal(parseLabels('{"__proto__": true}').get("__proto__"), true);
 });
