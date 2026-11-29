@@ -8,7 +8,7 @@ CI comments on the issue. When an organizer adds the label `review`, a bot opens
 ## One-time repository setup
 
 - Settings > Actions > General > Workflow permissions: turn on "Allow GitHub Actions to create and approve pull requests". Without it the bot cannot open review pull requests.
-- Create these labels (workflows add labels that do not exist only if you create them first): `submission`, `checks passed`, `checks failed`, `review`.
+- Create these labels first, because the workflows can only add labels that exist: `submission`, `checks passed`, `checks failed`, `review`.
   The issue form adds `submission` to every new issue. CI only runs on open issues that have it.
 - Optional: in branch protection for `main`, require the status `ARGUS submission check`, so a task cannot be merged while its checks fail.
   The bot sets this status on its pull request from the latest check on the issue.
