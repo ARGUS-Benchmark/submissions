@@ -19,7 +19,7 @@ Everything below can be done in a browser. You do not need to install anything.
        rollouts/     one .jsonl file per rollout
        artifacts/    only if your verifier needs extra files
      ```
-   - Log in to Hugging Face and open the [upload page](https://huggingface.co/datasets/argus-benchmark/submissions/upload/main) of our dataset.
+   - Log in to Hugging Face and open our upload page: https://huggingface.co/datasets/argus-benchmark/submissions/upload/main
    - Drag the whole `<task_name>` folder onto the page, then click the button at the bottom to commit. Hugging Face does not let you
      write to our dataset directly, so it turns your upload into a pull request.
    - You land on that pull request's page. Copy its link from the address bar (it looks like
