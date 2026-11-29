@@ -56,7 +56,9 @@ def _lines(items, cap, bullet="- "):
 
 
 def render(result):
-    head = [MARKER, f"## ARGUS submission check: `{result.get('task', '?')}` - {'PASSED' if result['ok'] else 'FAILED'}", ""]
+    task = result.get("task")
+    name = f" `{task}`" if task and task != "?" else ""
+    head = [MARKER, f"## ARGUS submission check:{name} - {'PASSED' if result['ok'] else 'FAILED'}", ""]
     if result.get("hf_sha"):
         head += [f"Hugging Face data checked at commit `{result['hf_sha']}`.", ""]
     mid = []

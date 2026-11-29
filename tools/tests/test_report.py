@@ -77,3 +77,10 @@ def test_csv_has_all_rows():
     out = report.render_csv(_result(5000)["rollouts"])
     rows = list(csv.reader(io.StringIO(out)))
     assert rows[0][:3] == ["file", "label", "calls"] and len(rows) == 5001
+
+
+def test_title_without_task_name():
+    r = _result()
+    r["task"] = "?"
+    r["ok"] = False
+    assert "## ARGUS submission check: - FAILED" in report.render(r)
