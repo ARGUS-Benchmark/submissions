@@ -1,4 +1,4 @@
-import { parseJsonl, steps, contentText, modelsSummary } from "./rollout.js";
+import { parseJsonl, steps, contentText, modelsSummary, safeStringify, label, otherFields, annotationProblem, isObj } from "./rollout.js";
 
 // All data is put into the page with textContent only; never innerHTML.
 const PAGE = 50;
@@ -13,14 +13,7 @@ function el(tag, cls, text, ...kids) {
   return e;
 }
 
-const pretty = (v) => {
-  try {
-    const s = JSON.stringify(v, null, 2);
-    return s === undefined ? String(v) : s;
-  } catch {
-    return String(v);
-  }
-};
+const pretty = (v) => safeStringify(v);
 
 function prettyArgs(a) {
   if (typeof a === "string") {
@@ -33,42 +26,76 @@ function prettyArgs(a) {
   return pretty(a);
 }
 
+// A <details> whose content is built only when it is first opened, so a long transcript stays cheap to draw.
+function lazy(summary, build, cls) {
+  const d = el("details", cls);
+  d.append(el("summary", "", summary));
+  let filled = false;
+  d.addEventListener("toggle", () => {
+    if (!d.open || filled) return;
+    filled = true;
+    try { d.append(build()); } catch (e) { d.append(el("div", "empty", "(could not display this)")); }
+  });
+  return d;
+}
+
+// Fields that exist but have no place of their own in the display, so that nothing the model saw is hidden.
+const jsonBlock = (v) => el("pre", "", pretty(v));
+const otherBlock = (obj, shown, cls) => {
+  const rest = otherFields(obj, shown);
+  return rest ? lazy("Other fields", () => jsonBlock(rest), cls) : null;
+};
+
 // Long texts are collapsed; the (possibly huge) text node is only built when opened.
 function textBlock(text, asPre) {
-  if (text.length > COLLAPSE_OVER) {
-    const d = el("details");
-    d.append(el("summary", "", `Show text (${text.length.toLocaleString()} characters)`));
-    let filled = false;
-    d.addEventListener("toggle", () => {
-      if (d.open && !filled) { filled = true; d.append(el("pre", "", text)); }
-    });
-    return d;
-  }
+  if (text.length > COLLAPSE_OVER) return lazy(`Show text (${text.length.toLocaleString()} characters)`, () => el("pre", "", text));
   return asPre ? el("pre", "toolres", text) : el("div", "text", text);
 }
 
-function toolCallBox(name, args) {
+const TC_SHOWN = ["id", "type", "function", "name", "arguments"];
+
+// A tool call, either {id, type, function: {name, arguments}} (in messages) or {id, name, arguments} (in outputs).
+function toolCallBox(tc) {
   const box = el("div", "tc");
-  box.append(el("div", "tc-name", name || "(unnamed tool)"), el("pre", "", prettyArgs(args)));
+  if (!isObj(tc)) { box.append(el("div", "tc-name", "(unnamed tool)"), jsonBlock(tc)); return box; }
+  const f = isObj(tc.function) ? tc.function : tc;
+  box.append(el("div", "tc-name", label(f.name ?? tc.name) || "(unnamed tool)"), el("pre", "", prettyArgs(f.arguments ?? tc.arguments)));
+  const extra = otherFields(tc, TC_SHOWN);
+  const fextra = f === tc ? null : otherFields(f, ["name", "arguments"]);
+  if (extra || fextra) box.append(lazy("Other fields", () => jsonBlock({ ...extra, ...(fextra && { function: fextra }) })));
   return box;
 }
 
 function renderMessage(m) {
-  const isObj = m !== null && typeof m === "object" && !Array.isArray(m);
-  const role = isObj && typeof m.role === "string" ? m.role : "unknown";
+  const role = isObj(m) && typeof m.role === "string" ? m.role : "unknown";
   const box = el("div", "msg " + (["system", "user", "assistant", "tool"].includes(role) ? role : ""));
-  box.append(el("div", "role", role));
-  if (!isObj) { box.append(el("pre", "", pretty(m))); return box; }
+  const id = isObj(m) && typeof m.tool_call_id === "string" ? " \u00b7 " + m.tool_call_id : "";
+  box.append(el("div", "role", role + id));
+  if (!isObj(m)) { box.append(jsonBlock(m)); return box; }
   const text = contentText(m.content);
   if (text) box.append(textBlock(text, role === "tool"));
-  if (Array.isArray(m.tool_calls)) {
-    for (const tc of m.tool_calls) {
-      const f = tc && typeof tc === "object" && tc.function && typeof tc.function === "object" ? tc.function : tc || {};
-      box.append(toolCallBox(f.name, f.arguments));
-    }
-  }
-  if (!text && !Array.isArray(m.tool_calls)) box.append(el("div", "empty", "(empty)"));
+  const calls = Array.isArray(m.tool_calls);
+  if (calls) for (const tc of m.tool_calls) box.append(toolCallBox(tc));
+  if (!text && !calls) box.append(el("div", "empty", "(empty)"));
+  const shown = ["role", "content", ...(calls ? ["tool_calls"] : []), ...(id ? ["tool_call_id"] : [])];
+  const other = otherBlock(m, shown);
+  if (other) box.append(other);
   return box;
+}
+
+// What the model was given: name and description of each tool, full definition on demand.
+function renderTools(tools) {
+  const list = Array.isArray(tools) ? tools : [tools];
+  return lazy(`Tools given to the model (${list.length})`, () => {
+    const wrap = el("div");
+    for (const t of list) {
+      const f = isObj(t) && isObj(t.function) ? t.function : t;
+      const name = isObj(f) ? label(f.name) : null;
+      const desc = isObj(f) ? label(f.description) : null;
+      wrap.append(lazy(`${name || "(unnamed tool)"}${desc ? " \u2013 " + desc : ""}`, () => jsonBlock(t)));
+    }
+    return wrap;
+  }, "full");
 }
 
 function renderOutput(out) {
@@ -84,15 +111,15 @@ function renderOutput(out) {
   }
   const c = contentText(out.content);
   if (c) box.append(el("div", "content text", c));
-  if (Array.isArray(out.tool_calls)) {
-    for (const tc of out.tool_calls) {
-      const t = tc && typeof tc === "object" ? tc : {};
-      box.append(toolCallBox(t.name ?? t.function?.name, t.arguments ?? t.function?.arguments));
-    }
-  }
-  if (!reasoning && !c && !Array.isArray(out.tool_calls)) box.append(el("div", "empty", "(empty output)"));
+  const calls = Array.isArray(out.tool_calls);
+  if (calls) for (const tc of out.tool_calls) box.append(toolCallBox(tc));
+  if (!reasoning && !c && !calls) box.append(el("div", "empty", "(empty output)"));
+  const other = otherBlock(out, ["content", "reasoning_content", ...(calls ? ["tool_calls"] : [])]);
+  if (other) box.append(other);
   return box;
 }
+
+const CALL_SHOWN = ["t", "model", "messages", "tools", "sampling", "output", "finish_reason", "env_state", "stream", "source", "annotations"];
 
 function renderStep(s, call) {
   const sec = el("section", "step");
@@ -104,18 +131,19 @@ function renderStep(s, call) {
   if (s.annotations.length) head.append(el("span", "badge warn", "annotated"));
   sec.append(head);
   if (s.newContext) sec.append(el("div", "ctx", "New context: the input does not continue the previous call (for example after compaction). All messages are shown."));
-  for (const m of s.newMessages) sec.append(renderMessage(m));
-  if (!s.newMessages.length && s.index > 0 && !s.newContext) sec.append(el("div", "empty", "No new input messages."));
-  const full = el("details", "full");
-  full.append(el("summary", "", `Show full input (${s.fullMessageCount} messages)`));
-  let filled = false;
-  full.addEventListener("toggle", () => {
-    if (full.open && !filled) {
-      filled = true;
-      const msgs = Array.isArray(call.messages) ? call.messages : [];
-      for (const m of msgs) full.append(renderMessage(m));
-    }
+  s.newMessages.forEach((m, i) => {
+    if (i === 0 && s.outputDiffers) sec.append(el("div", "ctx", "This assistant message differs from the model's previous output."));
+    sec.append(renderMessage(m));
   });
+  if (!s.newMessages.length && s.index > 0 && !s.newContext) sec.append(el("div", "empty", "No new input messages."));
+  const full = lazy(`Show full input (${s.fullMessageCount} messages)`, () => {
+    const wrap = el("div");
+    for (const m of Array.isArray(call.messages) ? call.messages : []) wrap.append(renderMessage(m));
+    return wrap;
+  }, "full");
+  if (s.tools != null) sec.append(renderTools(s.tools));
+  const other = otherBlock(call, CALL_SHOWN, "full");
+  if (other) sec.append(other);
   sec.append(full, renderOutput(s.output));
   return sec;
 }
@@ -129,30 +157,32 @@ function renderSide(rollout, list) {
     side.append(el("h3", "", "Annotations"));
     for (const a of rollout.annotations) {
       const n = el("div", "note");
-      const who = a.by ? " by " + a.by : "";
+      const who = a.by != null ? " by " + label(a.by) : "";
       const msg = Number.isInteger(a.message) ? `, message ${a.message + 1}` : "";
+      const problem = annotationProblem(a, rollout.calls);
       const line = el("div");
-      if (Number.isInteger(a.call) && a.call >= 0 && a.call < list.length) {
+      if (problem) {
+        line.append(el("span", "badge warn", "invalid index"), document.createTextNode(` ${problem} (call: ${label(a.call)}, message: ${label(a.message)})${who}`));
+      } else if (Number.isInteger(a.call)) {
         const link = el("a", "", `Step ${a.call + 1}`);
         link.href = "#step-" + (a.call + 1);
         link.addEventListener("click", (ev) => { ev.preventDefault(); revealStep(a.call); });
         line.append(link, document.createTextNode(msg + who));
       } else {
-        line.textContent = (Number.isInteger(a.call) ? `Step ${a.call + 1} (not in file)` : "Whole rollout") + msg + who;
+        line.textContent = "Whole rollout" + who;
       }
       n.append(line, el("pre", "", pretty(a.data)));
       side.append(n);
     }
   }
+  const perStep = (items, key) => {
+    for (const s of items) side.append(lazy(`Step ${s.index + 1}`, () => jsonBlock(s[key])));
+  };
   const withEnv = list.filter((s) => s.env_state != null);
   if (withEnv.length) {
     any = true;
     side.append(el("h3", "", "Environment state per step"));
-    for (const s of withEnv) {
-      const d = el("details");
-      d.append(el("summary", "", `Step ${s.index + 1}`), el("pre", "", pretty(s.env_state)));
-      side.append(d);
-    }
+    perStep(withEnv, "env_state");
   }
   if (rollout.end) {
     any = true;
@@ -162,16 +192,9 @@ function renderSide(rollout, list) {
   if (sampled.length) {
     any = true;
     side.append(el("h3", "", "Sampling"));
-    const first = JSON.stringify(sampled[0].sampling);
-    if (sampled.every((s) => JSON.stringify(s.sampling) === first)) {
-      side.append(el("pre", "", pretty(sampled[0].sampling)));
-    } else {
-      for (const s of sampled) {
-        const d = el("details");
-        d.append(el("summary", "", `Step ${s.index + 1}`), el("pre", "", pretty(s.sampling)));
-        side.append(d);
-      }
-    }
+    const first = safeStringify(sampled[0].sampling, 0);
+    if (sampled.every((s) => safeStringify(s.sampling, 0) === first)) side.append(el("pre", "", pretty(sampled[0].sampling)));
+    else perStep(sampled, "sampling");
   }
   if (!any) side.append(el("p", "sub", "Nothing recorded."));
 }
@@ -184,12 +207,22 @@ function revealStep(i) {
   if (t) t.scrollIntoView({ block: "start" });
 }
 
+function safeStep(i) {
+  try {
+    return renderStep(state.list[i], state.rollout.calls[i]);
+  } catch {
+    const sec = el("section", "step", `Step ${i + 1} could not be displayed.`);
+    sec.id = "step-" + (i + 1);
+    return sec;
+  }
+}
+
 function renderMore() {
   const tr = $("transcript");
   const old = $("more");
   if (old) old.remove();
   const end = Math.min(state.list.length, state.shown + PAGE);
-  for (let i = state.shown; i < end; i++) tr.append(renderStep(state.list[i], state.rollout.calls[i]));
+  for (let i = state.shown; i < end; i++) tr.append(safeStep(i));
   state.shown = end;
   if (end < state.list.length) {
     const b = el("button", "more", `Load more (${state.list.length - end} steps left)`);
@@ -204,30 +237,25 @@ const params = () => new URLSearchParams(location.search);
 function renderTop(rollout, list, source) {
   const badges = $("badges");
   badges.replaceChildren();
+  // label and verdict come from the page address, which anyone can write: shown as neutral, unverified text
   const p = params();
-  const label = p.get("label");
-  const verdict = p.get("verdict");
-  if (label) badges.append(el("span", "badge", "label: " + label));
-  if (verdict) {
-    const v = verdict.toLowerCase();
-    const cls = ["true", "pass", "yes"].includes(v) ? " good" : ["false", "fail", "no"].includes(v) ? " bad" : "";
-    badges.append(el("span", "badge" + cls, "verifier: " + verdict));
-  }
+  const claims = [["label", "label"], ["verdict", "verifier"]].filter(([k]) => p.get(k)).map(([k, name]) => `${name}=${p.get(k).slice(0, 200)}`);
+  if (claims.length) badges.append(el("span", "badge", "from link (unverified): " + claims.join(", ")));
   const h = rollout.header;
-  const seen = [...new Set(rollout.calls.map((c) => c.model).filter((m) => typeof m === "string"))];
+  const seen = [...new Set(rollout.calls.map((c) => label(c.model)).filter((m) => m !== null))];
   const sum = $("summary");
   sum.replaceChildren();
   const item = (k, v) => {
     if (v == null || v === "") return;
     const s = el("span");
-    s.append(el("b", "", k + " "), document.createTextNode(String(v)));
+    s.append(el("b", "", k + " "), document.createTextNode(label(v)));
     sum.append(s);
   };
   item("Rollout", h.rollout_id || source);
   item("Steps", list.length);
   item("Library", h.library);
   for (const m of modelsSummary(h, seen)) {
-    const bits = [typeof m.revision === "string" && m.revision.slice(0, 10), m.dtype, m.quantization && m.quantization !== "none" ? m.quantization : null].filter(Boolean).join(", ");
+    const bits = [m.revision != null && label(m.revision), m.dtype != null && label(m.dtype), m.quantization != null && m.quantization !== "none" && label(m.quantization)].filter(Boolean).join(", ");
     item("Model", `${m.name ?? "(unknown)"}${bits ? " (" + bits + ")" : ""}`);
   }
 }
@@ -244,7 +272,7 @@ function showNotice(msg, cls, items) {
   n.hidden = false;
 }
 
-function load(text, source) {
+function show(text, source) {
   $("landing").hidden = true;
   $("notice").hidden = true;
   const rollout = parseJsonl(text);
@@ -254,27 +282,44 @@ function load(text, source) {
   $("layout").hidden = false;
   renderTop(rollout, list, source);
   renderSide(rollout, list);
-  if (rollout.errors.length) {
-    const shown = rollout.errors.slice(0, 10).map((e) => `line ${e.line}: ${e.message}`);
-    if (rollout.errors.length > 10) shown.push(`and ${rollout.errors.length - 10} more`);
-    showNotice(`${rollout.errors.length} line(s) could not be read and were skipped.`, "", shown);
+  const { errors, warnings } = rollout;
+  if (errors.length || warnings.length) {
+    const items = [...warnings, ...errors.slice(0, 10).map((e) => `line ${e.line}: ${e.message}`)];
+    if (errors.length > 10) items.push(`and ${errors.length - 10} more`);
+    const msg = [errors.length && `${errors.length} line(s) could not be read and were skipped.`, warnings.length && `${warnings.length} warning(s) about the header.`].filter(Boolean).join(" ");
+    showNotice(msg, "", items);
   }
   if (!list.length) $("transcript").append(el("p", "empty", "This file has no model calls."));
   renderMore();
 }
 
+// Whatever goes wrong while showing a file, say so instead of leaving a blank page.
+function load(text, source) {
+  try {
+    show(text, source);
+  } catch (e) {
+    state = null;
+    $("layout").hidden = true;
+    $("landing").hidden = false;
+    showNotice(`This file could not be displayed (${e && e.message}). It may be damaged, too large, or too deeply nested for this page.`, "error");
+  }
+}
+
 async function fromUrl(url) {
   $("landing").hidden = true;
   showNotice("Loading " + url + " ...", "");
+  let text;
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    load(await r.text(), url.split("/").pop());
+    text = await r.text();
   } catch (e) {
     $("layout").hidden = true;
     showNotice(`Could not load the rollout (${e.message}). Check the address, or download the file and open it with the button below.`, "error");
     $("landing").hidden = false;
+    return;
   }
+  load(text, url.split("/").pop());
 }
 
 function fromFile(f) {

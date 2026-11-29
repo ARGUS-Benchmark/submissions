@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseJsonl, steps, contentText, modelsSummary } from "./rollout.js";
+import { parseJsonl, steps, contentText, modelsSummary, safeStringify, canonical, annotationProblem, otherFields, label, TOO_DEEP } from "./rollout.js";
 
 const L = (...objs) => objs.map((o) => JSON.stringify(o)).join("\n") + "\n";
 const sys = { role: "system", content: "sys" };
@@ -83,10 +83,9 @@ test("content as list of parts is text", () => {
     { model: "m", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }], output: { content: "a" } },
     { model: "m", messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "a" }, { role: "user", content: "k" }], output: { content: "b" } },
   );
-  // list-of-parts and string forms of the same message count as the same prefix
+  // the whole message is compared, so list-of-parts and string forms are different messages
   const s = steps(parseJsonl(t).calls);
-  assert.equal(s[1].newContext, false);
-  assert.equal(s[1].newMessages.length, 1);
+  assert.equal(s[1].newContext, true);
 });
 
 test("missing output does not throw", () => {
@@ -98,7 +97,7 @@ test("missing output does not throw", () => {
 });
 
 test("missing messages does not throw", () => {
-  const s = steps(parseJsonl(L({ model: "m", output: { content: "x" } }, { model: "m", messages: "nope", output: {} })).calls);
+  const s = steps(parseJsonl(L({ model: "m", messages: null, output: { content: "x" } }, { model: "m", messages: "nope", output: {} })).calls);
   assert.equal(s.length, 2);
   assert.deepEqual(s[0].newMessages, []);
   assert.equal(s[1].fullMessageCount, 0);
@@ -106,7 +105,7 @@ test("missing messages does not throw", () => {
 
 test("header-less file", () => {
   const r = parseJsonl(L({ model: "m", messages: [usr], output: { content: "x" } }));
-  assert.deepEqual(r.header, {});
+  assert.deepEqual(Object.keys(r.header), []);
   assert.equal(r.calls.length, 1);
   assert.equal(r.end, null);
 });
@@ -177,4 +176,124 @@ test("demo sample parses cleanly with every feature", () => {
   assert.ok(s.some((x) => x.output && x.output.tool_calls));
   assert.ok(s.some((x) => x.env_state != null));
   assert.ok(s.every((x) => !x.newContext));
+});
+
+const deep = (n, leaf = "1") => "[".repeat(n) + leaf + "]".repeat(n);
+
+test("deeply nested JSON never throws; a too-deep line becomes an error", () => {
+  const d = deep(30000);
+  assert.equal(safeStringify(JSON.parse(deep(20))).includes("1"), true);
+  assert.equal(parseJsonl(`{"messages":[{"role":"assistant","tool_calls":${d}}],"output":{"content":"hi"}}`).errors.length, 0); // Node parses it; stringify is what fails
+  // some browsers' JSON.parse throws RangeError on deep input
+  const realParse = JSON.parse;
+  JSON.parse = (t) => { if (t.includes("[[[[")) throw new RangeError("Maximum call stack size exceeded"); return realParse(t); };
+  let bad;
+  try { bad = parseJsonl(`{"messages":[{"role":"assistant","tool_calls":${d}}]}\n` + L({ messages: [usr], output: { content: "ok" } })); } finally { JSON.parse = realParse; }
+  assert.equal(bad.errors.length, 1);
+  assert.match(bad.errors[0].message, /too deeply nested/);
+  assert.doesNotMatch(bad.errors[0].message, /address/i);
+  assert.equal(bad.calls.length, 1);
+  // a value that parses but cannot be stringified (built in memory, as a parser with a higher limit might give)
+  let v = []; for (let i = 0; i < 200000; i++) v = [v];
+  assert.equal(safeStringify(v), TOO_DEEP);
+  assert.equal(contentText([v]), TOO_DEEP);
+  assert.equal(contentText(v), TOO_DEEP);
+  assert.equal(canonical(v), null);
+  const s = steps([{ messages: [{ role: "user", content: v, tool_calls: v }], output: { content: v }, annotations: [] }, { messages: [{ role: "user", content: v }], annotations: [] }]);
+  assert.equal(s.length, 2);
+  assert.equal(s[1].newContext, true); // cannot compare, so everything is shown
+  assert.equal(label(v), TOO_DEEP);
+});
+
+test("first new assistant message is dropped only when it equals the previous output", () => {
+  const first = { model: "m", messages: [usr], output: { content: "REAL", tool_calls: [{ id: "c1", name: "bash", arguments: "{}" }] } };
+  const same = { role: "assistant", content: "REAL", tool_calls: [{ id: "x", type: "function", function: { name: "bash", arguments: "{}" } }] };
+  let s = steps(parseJsonl(L(first, { model: "m", messages: [usr, same, { role: "user", content: "go" }], output: { content: "ok" } })).calls);
+  assert.deepEqual(s[1].newMessages.map((m) => m.role), ["user"]);
+  assert.equal(s[1].outputDiffers, false);
+  const forged = { role: "assistant", content: "INJECTED" };
+  s = steps(parseJsonl(L(first, { model: "m", messages: [usr, forged, { role: "user", content: "go" }], output: { content: "ok" } })).calls);
+  assert.deepEqual(s[1].newMessages.map((m) => m.role), ["assistant", "user"]);
+  assert.equal(s[1].outputDiffers, true);
+  const sameText = { role: "assistant", content: "REAL" }; // tool calls differ
+  s = steps(parseJsonl(L(first, { model: "m", messages: [usr, sameText], output: { content: "ok" } })).calls);
+  assert.equal(s[1].outputDiffers, true);
+});
+
+test("a header line has only the key header", () => {
+  const r = parseJsonl(L({ header: { x: 1 }, messages: [usr], output: { content: "y" } }, { header: { a: 1 }, extra: 1 }, { header: { b: 2 } }));
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.header.x, undefined);
+  assert.equal(r.header.b, 2);
+  assert.equal(r.errors.length, 1);
+});
+
+test("prefix diff compares whole messages with sorted keys", () => {
+  const a = { role: "assistant", content: "", tool_calls: [{ id: "c", type: "function", function: { name: "f", arguments: "{}" } }] };
+  const aReordered = { tool_calls: [{ function: { arguments: "{}", name: "f" }, type: "function", id: "c" }], content: "", role: "assistant" };
+  let s = steps(parseJsonl(L({ messages: [usr, a], output: { content: "z" } }, { messages: [usr, aReordered, tool("c", "r")], output: { content: "z" } })).calls);
+  assert.equal(s[1].newContext, false);
+  // an edit in a field other than role/content/tool_calls counts
+  s = steps(parseJsonl(L({ messages: [usr, { ...a, name: "n1" }], output: { content: "z" } }, { messages: [usr, { ...a, name: "n2" }], output: { content: "z" } })).calls);
+  assert.equal(s[1].newContext, true);
+  s = steps(parseJsonl(L({ messages: [{ role: "user", content: "a", reasoning_content: "p" }], output: {} }, { messages: [{ role: "user", content: "a", reasoning_content: "q" }], output: {} })).calls);
+  assert.equal(s[1].newContext, true);
+  assert.equal(canonical({ b: 1, a: { d: 1, c: 2 } }), canonical({ a: { c: 2, d: 1 }, b: 1 }));
+});
+
+test("header conflicts and undeclared models give warnings", () => {
+  let r = parseJsonl(L({ header: { revision: "a", dtype: "x" } }, { header: { revision: "b", dtype: "x" } }));
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /revision/);
+  r = parseJsonl(L({ header: { models: { A: { revision: "1" } } } }, { header: { models: { A: { revision: "2" } } } }));
+  assert.match(r.warnings[0], /models\.A/);
+  r = parseJsonl(L({ header: { models: { A: { revision: "1" } } } }, { model: "A", messages: [], output: {} }, { model: "B", messages: [], output: {} }));
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /B/);
+  // no `models`: nothing to compare
+  assert.deepEqual(parseJsonl(L({ header: { dtype: "x" } }, { model: "B", messages: [], output: {} })).warnings, []);
+});
+
+test("header keys such as __proto__ do not touch prototypes", () => {
+  const r = parseJsonl('{"header":{"__proto__":{"polluted":1},"constructor":"c","models":{"__proto__":{"x":1}}}}\n');
+  assert.equal({}.polluted, undefined);
+  assert.equal(r.header.polluted, undefined);
+  assert.equal(Object.getPrototypeOf(r.header), null);
+  assert.equal(Object.getPrototypeOf(r.header.models), null);
+  assert.deepEqual(Object.keys(r.header).sort(), ["__proto__", "constructor", "models"]);
+});
+
+test("object lines without messages are errors, not empty calls", () => {
+  const r = parseJsonl(L({ foo: 1 }, { t: 5 }, { model: "m", messages: [usr], output: {} }));
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.errors.length, 2);
+});
+
+test("annotationProblem flags bad indexes", () => {
+  const calls = [{ messages: [usr, sys] }, { messages: [] }];
+  const p = (a) => annotationProblem(a, calls);
+  assert.equal(p({ call: null }), null);
+  assert.equal(p({ call: 1 }), null);
+  assert.equal(p({ call: 0, message: 1 }), null);
+  for (const a of [{ call: 2 }, { call: -1 }, { call: 0.5 }, { call: "0" }, { call: 0, message: 2 }, { call: 0, message: -1 }, { call: 0, message: "1" }, { message: 0 }, { call: {} }]) {
+    assert.equal(typeof p(a), "string", JSON.stringify(a));
+  }
+});
+
+test("object-valued fields are shown as compact JSON", () => {
+  const s = steps(parseJsonl(L({ model: { a: 1 }, messages: [], output: {}, finish_reason: ["x"] })).calls);
+  assert.equal(s[0].model, '{"a":1}');
+  assert.equal(s[0].finish_reason, '["x"]');
+  assert.deepEqual(modelsSummary({}, ['{"a":1}']).map((m) => m.name), ['{"a":1}']);
+});
+
+test("end line: latest wins by numeric t", () => {
+  const r = parseJsonl(L({ end: { t: 10, v: "late" } }, { end: { t: 9, v: "early" } }, { end: { t: "8", v: "str" } }));
+  assert.equal(r.end.v, "late");
+});
+
+test("otherFields lists what was not shown", () => {
+  assert.deepEqual({ ...otherFields({ role: "user", content: "x", extra: 1 }, ["role", "content"]) }, { extra: 1 });
+  assert.equal(otherFields({ role: "user" }, ["role"]), null);
+  assert.equal(otherFields("s", []), null);
 });

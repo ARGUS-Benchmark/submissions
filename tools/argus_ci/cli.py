@@ -294,7 +294,8 @@ def cmd_verify(args):
     details = []
     if load_error:
         details.append(f"verifier.py could not be loaded or crashed outside of verify(): {load_error}. Fix verifier.py and make sure verifier-requirements.txt lists every package it imports.")
-    details += [f"{p}" for p in problems]
+    # argus-bench >= 0.1.4 also reports per-rollout failures and mismatches as problems; those are listed per file below
+    details += [f"{p}" for p in problems if not p.startswith(("verifier failed on ", "verifier disagrees with labels.json"))]
     for r in rep["rollouts"]:
         f = r["file"]
         if f in errors:

@@ -1,8 +1,23 @@
 // Pure logic for the rollout viewer. No DOM access here. Mirrors argus_bench.check._read / load_rollout.
 
-const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+export const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 
-/** Text of a message `content`: a string, a list of parts ({type:"text",text}), null, or anything else. */
+export const TOO_DEEP = "[too deeply nested to display]";
+
+/** JSON text of any value; never throws (a value too deeply nested for JSON.stringify gives TOO_DEEP). */
+export function safeStringify(x, space = 2) {
+  try {
+    const s = JSON.stringify(x, null, space);
+    return s === undefined ? String(x) : s;
+  } catch {
+    return TOO_DEEP;
+  }
+}
+
+/** Short text for a value that should be a string but may not be: strings as they are, anything else as compact JSON. */
+export const label = (x) => (x == null ? null : typeof x === "string" ? x : safeStringify(x, 0));
+
+/** Text of a message `content`: a string, a list of parts ({type:"text",text}), null, or anything else. Never throws. */
 export function contentText(content) {
   if (content == null) return "";
   if (typeof content === "string") return content;
@@ -10,7 +25,6 @@ export function contentText(content) {
     return content
       .map((p) => {
         if (typeof p === "string") return p;
-        if (isObj(p) && p.type === "text" && typeof p.text === "string") return p.text;
         if (isObj(p) && typeof p.text === "string") return p.text;
         return safeStringify(p);
       })
@@ -19,21 +33,48 @@ export function contentText(content) {
   return safeStringify(content);
 }
 
-function safeStringify(x) {
+function sortKeys(x) {
+  if (Array.isArray(x)) return x.map(sortKeys);
+  if (!isObj(x)) return x;
+  const o = Object.create(null); // so a "__proto__" key stays an ordinary key
+  for (const k of Object.keys(x).sort()) o[k] = sortKeys(x[k]);
+  return o;
+}
+
+/** JSON text with object keys sorted, so equal values give equal text. null if the value is too deeply nested. */
+export function canonical(x) {
   try {
-    const s = JSON.stringify(x, null, 2);
-    return s === undefined ? String(x) : s;
+    return JSON.stringify(sortKeys(x));
   } catch {
-    return String(x);
+    return null;
   }
 }
 
-/** Parse a rollout file. Never throws; bad lines go to `errors` as {line, message}. */
+const num = (t) => (Number.isFinite(Number(t)) ? Number(t) : 0);
+
+const sameJson = (a, b) => {
+  const ca = canonical(a);
+  return ca !== null && ca === canonical(b);
+};
+
+/** Why an annotation's call/message index is wrong, or null if it is fine. `call: null` means the whole rollout. */
+export function annotationProblem(a, calls) {
+  const isIndex = (v) => Number.isInteger(v) && v >= 0;
+  if (a.call == null) return a.message == null ? null : "message given without a call";
+  if (!isIndex(a.call) || a.call >= calls.length) return "call is not the index of a model call in this file";
+  if (a.message == null) return null;
+  if (!isIndex(a.message) || a.message >= messagesOf(calls[a.call]).length) return "message is not an index into that call's messages";
+  return null;
+}
+
+/** Parse a rollout file. Never throws; bad lines go to `errors` as {line, message}; provenance problems go to `warnings` (strings). */
 export function parseJsonl(text) {
-  const header = {};
+  const header = Object.create(null); // header keys come from the file: no prototype to pollute
   const calls = [];
   const annotations = [];
   const errors = [];
+  const warnings = [];
+  const conflicts = new Set();
   let end = null;
   const lines = String(text ?? "").split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -43,46 +84,78 @@ export function parseJsonl(text) {
     try {
       obj = JSON.parse(line);
     } catch (e) {
-      errors.push({ line: i + 1, message: `not valid JSON (${e.message})` });
+      const why = e instanceof RangeError ? "too deeply nested to read" : `not valid JSON (${e.message})`;
+      errors.push({ line: i + 1, message: why });
       continue;
     }
     if (!isObj(obj)) {
       errors.push({ line: i + 1, message: "not a JSON object" });
       continue;
     }
-    if ("annotation" in obj && !("messages" in obj)) {
-      if (isObj(obj.annotation)) annotations.push(obj.annotation);
-      else errors.push({ line: i + 1, message: "annotation is not an object" });
-    } else if ("end" in obj && !("messages" in obj)) {
-      if (!isObj(obj.end)) {
-        errors.push({ line: i + 1, message: "end is not an object" });
-      } else if (end === null || (obj.end.t ?? 0) >= (end.t ?? 0)) {
-        end = obj.end;
-      }
-    } else if ("header" in obj) {
+    const keys = Object.keys(obj);
+    if (keys.length === 1 && keys[0] === "header") {
       if (!isObj(obj.header)) {
         errors.push({ line: i + 1, message: "header is not an object" });
         continue;
       }
-      const h = { ...obj.header };
-      if (isObj(h.models) && isObj(header.models)) h.models = { ...header.models, ...h.models };
-      Object.assign(header, h);
-    } else {
+      mergeHeader(header, obj.header, conflicts);
+    } else if ("messages" in obj) {
       calls.push({ ...obj, annotations: [] });
+    } else if ("annotation" in obj) {
+      if (isObj(obj.annotation)) annotations.push(obj.annotation);
+      else errors.push({ line: i + 1, message: "annotation is not an object" });
+    } else if ("end" in obj) {
+      if (!isObj(obj.end)) errors.push({ line: i + 1, message: "end is not an object" });
+      else if (end === null || num(obj.end.t) >= num(end.t)) end = obj.end;
+    } else {
+      errors.push({ line: i + 1, message: "not a model call (no messages), header, end or annotation line" });
     }
   }
   for (const a of annotations) {
     if (Number.isInteger(a.call) && a.call >= 0 && a.call < calls.length) calls[a.call].annotations.push(a);
   }
-  return { header, calls, end, annotations, errors };
+  for (const k of conflicts) warnings.push(`Header lines disagree about ${k}; the later value is shown.`);
+  if (isObj(header.models)) {
+    const seen = new Set(calls.map((c) => label(c.model)).filter((m) => m !== null));
+    for (const m of seen) if (!(m in header.models)) warnings.push(`Model ${m} is used in the calls but not declared in the header's models.`);
+  }
+  return { header, calls, end, annotations, errors, warnings };
 }
 
+// Later header lines override earlier ones; `models` entries are merged per model. Disagreements are recorded in `conflicts`.
+function mergeHeader(header, h, conflicts) {
+  for (const k of Object.keys(h)) {
+    if (k === "models" && isObj(h.models) && isObj(header.models)) {
+      for (const m of Object.keys(h.models)) {
+        if (m in header.models && !sameJson(header.models[m], h.models[m])) conflicts.add(`models.${m}`);
+        header.models[m] = h.models[m];
+      }
+    } else {
+      if (k in header && !sameJson(header[k], h[k])) conflicts.add(k);
+      header[k] = k === "models" && isObj(h.models) ? Object.assign(Object.create(null), h.models) : h[k];
+    }
+  }
+}
+
+// Key for comparing messages between calls: the whole message, key order ignored.
+let uncomparable = 0;
 function msgKey(m) {
-  if (!isObj(m)) return JSON.stringify(["?", safeStringify(m)]);
-  return JSON.stringify([m.role ?? null, contentText(m.content), m.tool_calls ?? null, m.tool_call_id ?? null]);
+  return canonical(m) ?? TOO_DEEP + ++uncomparable; // never equal to another message
 }
 
 const messagesOf = (c) => (Array.isArray(c?.messages) ? c.messages : []);
+
+const asList = (x) => (Array.isArray(x) ? x : []);
+const toolCallsOf = (xs) => asList(xs).map((tc) => {
+  const f = isObj(tc) && isObj(tc.function) ? tc.function : tc;
+  return isObj(f) ? { name: f.name, arguments: f.arguments } : f;
+});
+
+// Is this assistant message (as the agent resent it) the same as what the previous call produced?
+function isOutputOf(msg, out) {
+  if (!isObj(msg) || msg.role !== "assistant" || !isObj(out)) return false;
+  return contentText(msg.content) === contentText(out.content) && sameJson(toolCallsOf(msg.tool_calls), toolCallsOf(out.tool_calls));
+}
 
 /** One entry per call, with only the messages that are new since the previous call. */
 export function steps(calls) {
@@ -93,12 +166,18 @@ export function steps(calls) {
     const keys = msgs.map(msgKey);
     let newMessages = msgs;
     let newContext = false;
+    let outputDiffers = false;
     if (prevKeys !== null) {
       const isPrefix = prevKeys.length <= keys.length && prevKeys.every((k, i) => k === keys[i]);
       if (isPrefix) {
         newMessages = msgs.slice(prevKeys.length);
-        // the previous call's output, as the agent resent it, comes next; it is shown with that step already
-        if (newMessages.length && isObj(newMessages[0]) && newMessages[0].role === "assistant") newMessages = newMessages.slice(1);
+        // the previous call's output, as the agent resent it, comes next; it is shown with that step already.
+        // If it is not that output, it is shown and flagged.
+        const first = newMessages[0];
+        if (isObj(first) && first.role === "assistant") {
+          if (isOutputOf(first, calls[index - 1].output)) newMessages = newMessages.slice(1);
+          else outputDiffers = true;
+        }
       } else {
         newContext = true;
       }
@@ -106,18 +185,29 @@ export function steps(calls) {
     prevKeys = keys;
     result.push({
       index,
-      model: c.model ?? null,
+      model: label(c.model),
       newMessages,
       fullMessageCount: msgs.length,
       newContext,
+      outputDiffers,
+      tools: c.tools ?? null,
       output: isObj(c.output) ? c.output : null,
-      finish_reason: c.finish_reason ?? null,
+      finish_reason: label(c.finish_reason),
       env_state: c.env_state ?? null,
       sampling: c.sampling ?? null,
       annotations: c.annotations ?? [],
     });
   });
   return result;
+}
+
+/** The fields of object `x` that are not in `shown`, as an object, or null if there are none. */
+export function otherFields(x, shown) {
+  if (!isObj(x)) return null;
+  const rest = Object.create(null);
+  let any = false;
+  for (const k of Object.keys(x)) if (!shown.includes(k)) { rest[k] = x[k]; any = true; }
+  return any ? rest : null;
 }
 
 const RUN_FIELDS = ["revision", "dtype", "quantization", "chat_template"];

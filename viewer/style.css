@@ -81,7 +81,8 @@ h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
 .tc pre { border-radius: 0; background: transparent; }
 .empty { color: var(--muted); font-style: italic; font-size: 14px; }
 .full { margin: 0 0 8px; }
-.full > .msg { margin-top: 8px; }
+.full .msg { margin-top: 8px; }
+.full details { margin: 4px 0 0 12px; }
 .ctx { font-size: 13px; color: var(--warn); background: var(--warn-bg); padding: 4px 10px; border-radius: 6px; margin-bottom: 8px; }
 .more { display: block; margin: 16px auto; }
 .dropmask { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg) 85%, transparent); display: grid; place-items: center; font-size: 22px; font-weight: 600; border: 3px dashed var(--accent); z-index: 10; }
