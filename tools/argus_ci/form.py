@@ -76,12 +76,10 @@ def parse(text):
         if _FENCE.match(line):
             fence = not fence
         m = None if fence else _heading(line)
-        if m and m[0] >= 2 and m[1]:
+        # Only the form's own headings start a field: a heading the submitter types inside an answer stays part of that answer.
+        if m and m[0] >= 2 and _key(m[1]).lower() in _CANON:
             close()
             cur, buf = _key(m[1]), []
-        elif m and m[0] == 1:
-            close()
-            cur, buf = None, []
         elif cur is not None:
             buf.append(line)
     close()

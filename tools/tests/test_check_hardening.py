@@ -98,7 +98,7 @@ def test_form_parse_is_linear(make):
 def test_form_parse_still_handles_comments_and_headings():
     f = form.parse("## Setting\nkeep <!-- gone\nhidden --> this\n## Notes (Optional)\nn <!-- unterminated\n")
     assert f["Setting"] == "keep  this" and f["Notes"].startswith("n <!-- unterminated")
-    assert form.parse("#### no\n## A ##\nb\n    ## indented\n")["A"] == "b\n    ## indented"
+    assert form.parse("#### no\n## Notes ##\nb\n    ## indented\n")["Notes"] == "b\n    ## indented"
 
 
 def test_exceptions_on_submitter_data_are_submission_problems(tmp_path, fake_hf, monkeypatch):

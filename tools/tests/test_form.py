@@ -151,3 +151,11 @@ def test_good_task_names(name):
 def test_bad_task_names(name):
     why = form.name_problem(name)
     assert why and "letters, digits" in why
+
+
+def test_heading_inside_an_answer_stays_in_the_answer():
+    body = ("### Task name\n\nt\n\n### Setting\n\nAn agent.\n\n### Details\n\nMore setting text.\n\n## Step 2\n\nstill setting\n\n"
+            "### Naturalness\n\nNatural.\n")
+    f = form.parse(body)
+    assert "More setting text." in f["Setting"] and "still setting" in f["Setting"]
+    assert f["Naturalness"] == "Natural."
