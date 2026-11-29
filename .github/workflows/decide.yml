@@ -1,0 +1,156 @@
+name: decide
+
+# When a maintainer merges or closes a review pull request (branch task/<name>), this merges or closes the matching Hugging Face pull request,
+# so maintainers only ever act on GitHub.
+#   merged -> check the Hugging Face pull request once more (still open, still the commit that was reviewed, only changes <name>/), then merge it.
+#   closed without merge -> close the Hugging Face pull request. The issue stays open.
+# If anything does not check out, nothing is merged: the workflow comments on the pull request and the issue, and the run is marked as failed.
+#
+# pull_request_target runs the workflow from main with a write token. It never checks out or runs the pull request's code:
+# it checks out main, and reads the pull request and the issue only as text.
+# This is the only workflow that uses the secret HF_TOKEN, and only the step "Merge or close on Hugging Face" gets it. See CONTRIBUTING.md.
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: decide-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    if: startsWith(github.event.pull_request.head.ref, 'task/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CI helper
+        run: pip install ./tools
+
+      - name: Read the pull request
+        id: pr
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          set -euo pipefail
+          task="${HEAD_REF#task/}"
+          if ! [[ "$task" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$ ]] || ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || ! [[ "$MERGED" =~ ^(true|false)$ ]]; then
+            echo "Unexpected branch name, pull request number or state" >&2
+            exit 1
+          fi
+          printf '%s\n' "$PR_BODY" > pr_body.md
+          {
+            echo "task=$task"
+            echo "number=$PR_NUMBER"
+            echo "merged=$MERGED"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Find the issue
+        id: issue
+        env:
+          TASK: ${{ steps.pr.outputs.task }}
+          MERGED: ${{ steps.pr.outputs.merged }}
+        run: |
+          set +e
+          if [ "$MERGED" = "true" ]; then
+            n=$(python -m argus_ci issue-number --pr-body pr_body.md --readme "tasks/$TASK/README.md" 2> issue_error.txt)
+          else
+            n=$(python -m argus_ci issue-number --pr-body pr_body.md 2> issue_error.txt)
+          fi
+          rc=$?
+          if [ "$rc" -eq 0 ] && [[ "$n" =~ ^[0-9]+$ ]]; then
+            echo "number=$n" >> "$GITHUB_OUTPUT"
+          else
+            echo "number=" >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
+
+      - name: Fetch the issue body
+        if: steps.issue.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ steps.issue.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/issues/$N" --jq '.body // ""' > issue.md
+
+      - name: Merge or close on Hugging Face
+        id: decide
+        if: steps.issue.outputs.number != ''
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          REPO: ${{ github.repository }}
+          TASK: ${{ steps.pr.outputs.task }}
+          MERGED: ${{ steps.pr.outputs.merged }}
+          PR: ${{ steps.pr.outputs.number }}
+          N: ${{ steps.issue.outputs.number }}
+        run: |
+          set +e
+          python -m argus_ci decide \
+            --merged "$MERGED" --task "$TASK" --issue "$N" --pr "$PR" \
+            --issue-body issue.md --readme "tasks/$TASK/README.md" --repo "$REPO" \
+            --out comment.md --out-outcome outcome.txt
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Comment
+        id: comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.pr.outputs.number }}
+          N: ${{ steps.issue.outputs.number }}
+          RC: ${{ steps.decide.outputs.rc }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+            exit 0
+          fi
+          if [ -z "$N" ]; then
+            {
+              echo "The Hugging Face upload was not merged or closed, because the issue of this task could not be found."
+              echo
+              cat issue_error.txt 2> /dev/null || true
+              echo
+              echo "A maintainer has to look at the Hugging Face pull request by hand. This message is from the \`decide\` workflow, whose run is marked as failed."
+            } > comment.md
+            gh pr comment "$PR" --repo "$REPO" --body-file comment.md
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -s comment.md ]; then
+            printf '%s\n' "The \`decide\` workflow stopped before it could say what it did. Look at its run, and check the Hugging Face pull request by hand." > comment.md
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          fi
+          outcome=$(cat outcome.txt 2> /dev/null || echo problem)
+          gh issue comment "$N" --repo "$REPO" --body-file comment.md
+          if [ "$outcome" = "problem" ] || [ "$RC" != "0" ]; then
+            gh pr comment "$PR" --repo "$REPO" --body-file comment.md
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mark the run as failed if something needs a maintainer
+        if: always() && steps.comment.outputs.failed == 'true'
+        run: |
+          echo "Something needs a maintainer: see the comment on the pull request." >&2
+          exit 1

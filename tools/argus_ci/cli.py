@@ -1,4 +1,4 @@
-"""Command line: `python -m argus_ci check | run-verifier | verify-one | finalize | review-files | fetch`.
+"""Command line: `python -m argus_ci check | run-verifier | verify-one | finalize | review-files | decide | issue-number | fetch`.
 
 check reads a GitHub issue body and the Hugging Face folder it points to, and never runs submitter code. run-verifier runs it, in a separate job
 whose output is untrusted. finalize is the only thing that writes the public comment. review-files prepares the files of the review pull request."""
@@ -387,7 +387,7 @@ def main(argv=None):
     c.add_argument("--max-files", type=int, default=MAX_FILES)
     c.set_defaults(fn=cmd_check)
 
-    from . import finalize, review, runner
+    from . import decide, finalize, review, runner
     v = sp.add_parser("run-verifier", help="run verifier.py on every rollout, one child process each (untrusted)")
     v.add_argument("--input", required=True)
     v.add_argument("--out", required=True)
@@ -411,6 +411,22 @@ def main(argv=None):
     rv.add_argument("--issue-number", required=True, type=int)
     rv.add_argument("--out-dir", required=True)
     rv.set_defaults(fn=review.cmd_review_files)
+
+    dc = sp.add_parser("decide", help="after the review pull request is merged or closed: merge or close the Hugging Face pull request")
+    dc.add_argument("--merged", required=True, choices=["true", "false"])
+    dc.add_argument("--task", required=True)
+    dc.add_argument("--issue", required=True)
+    dc.add_argument("--pr", required=True, help="number of the review pull request on GitHub")
+    dc.add_argument("--issue-body", required=True, help="file with the issue body")
+    dc.add_argument("--readme", help="tasks/<name>/README.md on main (merged case): holds the pinned commit")
+    dc.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ARGUS-Benchmark/submissions"))
+    dc.add_argument("--out", required=True, help="the comment to post")
+    dc.add_argument("--out-outcome", help="gets one word: accepted, rejected or problem")
+    dc.set_defaults(fn=decide.cmd_decide)
+    inum = sp.add_parser("issue-number", help="print the issue number of a review pull request (README on main, or `Closes #N` in its body)")
+    inum.add_argument("--pr-body", help="file with the pull request body")
+    inum.add_argument("--readme", help="tasks/<name>/README.md on main (merged case)")
+    inum.set_defaults(fn=decide.cmd_issue_number)
 
     f = sp.add_parser("fetch", help="download the whole Hugging Face folder of a task (for maintainers)")
     f.add_argument("--link", required=True, help="the Hugging Face pull request link")
