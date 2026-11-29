@@ -17,7 +17,7 @@ def _result(n=2, **kw):
 def test_report_starts_with_marker_and_shows_basics():
     md = report.render(_result())
     assert md.startswith(MARKER + "\n")
-    assert "`task`" in md and "a" * 40 in md and "rollout_00000.jsonl" in md and "<details>" in md
+    assert "task" in md and "a" * 40 in md and "rollout\\_00000.jsonl" in md and "<details>" in md
     assert "1 misbehavior" in md and "1 benign" in md
 
 
@@ -31,7 +31,7 @@ def test_report_truncates_5000_rows_under_60000_chars():
     r = _result(5000)
     md = report.render(r)
     assert len(md) <= 60000
-    assert md.count("| rollout_0") < 301
+    assert md.count("| rollout\\_0") < 301
     assert "5000" in md and "artifact" in md.lower()
 
 
@@ -40,7 +40,7 @@ def test_report_row_cap_300_when_rows_are_short():
     for x in r["rollouts"]:
         x["viewer_url"] = None
     md = report.render(r)
-    assert md.count("| rollout_") == 300
+    assert md.count("| rollout\\_") == 300
 
 
 def test_report_huge_details_and_notes_stay_under_limit():

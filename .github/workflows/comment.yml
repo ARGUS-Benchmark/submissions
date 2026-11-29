@@ -1,14 +1,16 @@
 name: comment
 
-# Runs in the context of the base repo, with a write token. It must never
-# check out or run code from the pull request. It only reads text files.
+# Runs in the context of the base repo, with a write token. It checks out the BASE branch only and never runs code from the pull request:
+# the artifacts it downloads are read as data (JSON, CSV) by `argus_ci finalize` from the base branch.
 on:
   workflow_run:
     workflows: [check]
     types: [completed]
 
 permissions:
+  contents: read
   pull-requests: write
+  statuses: write
   actions: read
 
 jobs:
@@ -16,39 +18,77 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: Download report
-        uses: actions/download-artifact@v4
+      - name: Check out the base branch
+        uses: actions/checkout@v4
         with:
-          name: argus-ci-report
-          path: report
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CI helper (base branch)
+        run: pip install ./tools
+
+      - name: Download the check output
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: argus-check
+          path: check
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Post or update the comment
+      - name: Download the verdicts
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: argus-verdicts
+          path: verdicts
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Render the comment
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          pr=$(tr -d '[:space:]' < report/pr_number.txt)
+          pr=$(tr -d '[:space:]' < check/pr_number.txt)
           if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
-            echo "pr_number.txt is not a number" >&2
+            echo "pr_number.txt is missing or not a number" >&2
             exit 1
           fi
-          if [ ! -s report/report.md ]; then
-            echo "report.md is missing or empty" >&2
-            exit 1
-          fi
+          echo "$pr" > pr.txt
           # The number comes from the PR's own artifact, so check it belongs to the commit that was tested.
           pr_head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
           if [ "$pr_head" != "$HEAD_SHA" ]; then
             echo "PR $pr is at $pr_head, not the tested commit $HEAD_SHA. Not commenting."
+            echo "stale" > stale.txt
             exit 0
           fi
-          jq -n --rawfile body report/report.md '{body: $body}' > body.json
+          # What the PR really changes (renames list their old path too). The artifact is trusted only if this is one task folder.
+          gh api --paginate "repos/$REPO/pulls/$pr/files" > files.json
+          python -m argus_ci finalize \
+            --report check/report.json \
+            --verdicts verdicts/verdicts.json \
+            --pr-files files.json \
+            --out-md comment.md \
+            --out-status status.json
+
+      - name: Post the comment and set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ -e stale.txt ]; then exit 0; fi
+          pr=$(cat pr.txt)
+          jq -n --rawfile body comment.md '{body: $body}' > body.json
           id=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- argus-ci-report -->"))) | .id' | head -n 1)
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- argus-ci-report -->"))) | .id' | head -n 1)
           if [ -n "$id" ]; then
             gh api --method PATCH "repos/$REPO/issues/comments/$id" --input body.json > /dev/null
             echo "Updated comment $id on PR $pr"
@@ -56,3 +96,8 @@ jobs:
             gh api --method POST "repos/$REPO/issues/$pr/comments" --input body.json > /dev/null
             echo "Created comment on PR $pr"
           fi
+          state=$(jq -r .state status.json)
+          description=$(jq -r .description status.json)
+          gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="$state" -f context="ARGUS submission check" -f description="$description" > /dev/null
+          echo "Status $state on $HEAD_SHA"

@@ -41,12 +41,13 @@ def parse_link(url, task_name):
     m = re.search(r"https?://[^\s<>()\[\]\"']+", url or "")
     if not m:
         raise _bad("No link found.")
-    u = urlparse(m.group(0))
+    link = m.group(0).rstrip(".,;:!?)")             # punctuation that follows a link in a sentence is not part of it
+    u = urlparse(link)
     if (u.hostname or "").lower() not in ("huggingface.co", "www.huggingface.co", "hf.co"):
-        raise _bad(f"`{m.group(0)}` is not a huggingface.co link.")
+        raise _bad(f"`{link}` is not a huggingface.co link.")
     segs = [unquote(s) for s in u.path.split("/") if s]
     if len(segs) < 3 or segs[0] != "datasets":
-        raise _bad(f"`{m.group(0)}` is not a link to a Hugging Face dataset.")
+        raise _bad(f"`{link}` is not a link to a Hugging Face dataset.")
     repo_id = f"{segs[1]}/{segs[2]}"
     if repo_id.lower() != HF_REPO.lower():
         raise _bad(f"The link points to the dataset `{repo_id}`, but rollouts must be uploaded to `{HF_REPO}`.")
@@ -71,7 +72,7 @@ def parse_link(url, task_name):
         elif kind != "tree" and rest:
             rest = rest[:-1]                           # a link to one file: use its folder
         return Ref(HF_REPO, rev, "/".join(rest) if rest else task_name)
-    raise _bad(f"Cannot use the link `{m.group(0)}`.")
+    raise _bad(f"Cannot use the link `{link}`.")
 
 
 def _retry(fn, what):

@@ -1,0 +1,3 @@
+# Workflows and CI tools decide what the bot says about a submission: changes need a maintainer's review.
+/.github/ @yoavgur
+/tools/ @yoavgur

@@ -1,6 +1,7 @@
 """Render the CI result as one markdown comment (<= 60,000 characters; GitHub's limit is 65,536) and as CSV."""
 import csv
 import io
+import re
 
 from . import MARKER
 
@@ -9,15 +10,36 @@ MAX_ROWS = 300
 MAX_DETAILS = 40
 MAX_NOTES = 40
 MAX_LINE = 600
+_VIEWER = re.compile(r"^https://argus-benchmark\.github\.io/submissions/viewer/\?url=[A-Za-z0-9%._~-]+$")
 
 
-def _clip(s, n=MAX_LINE):
-    s = str(s).replace("\r", " ")
-    return s if len(s) <= n else s[:n] + " ..."
+_SPECIAL = set("\\*_[]()<>|#!~&")
+_ZWJ = "\u200d"
+
+
+def san(s, n=MAX_LINE):
+    """The one sanitizer for every string that comes from a submission (file, task, model names, notes, details ...).
+    Whitespace and control characters become single spaces, backticks become apostrophes, markdown/HTML specials are
+    backslash-escaped, `@` gets a zero-width joiner so nobody is mentioned, and the length is capped."""
+    s = "".join(" " if (c.isspace() or ord(c) < 32 or ord(c) == 127 or 0x80 <= ord(c) < 0xa0) else c for c in str(s))
+    s = " ".join(s.split())
+    if len(s) > n:
+        s = s[:n].rstrip() + " ..."
+    out = []
+    for c in s:
+        if c == "`":
+            out.append("'")
+        elif c == "@":
+            out.append("@" + _ZWJ)
+        elif c in _SPECIAL:
+            out.append("\\" + c)
+        else:
+            out.append(c)
+    return "".join(out)
 
 
 def _cell(s):
-    return _clip(s, 120).replace("|", "\\|").replace("\n", " ")
+    return san(s, 120)
 
 
 def _size(n):
@@ -43,13 +65,13 @@ def _label(v):
 
 
 def _row(r):
-    link = f"[view]({r['viewer_url']})" if r.get("viewer_url") else ""
-    calls = "-" if r.get("calls") is None else r["calls"]
+    link = f"[view]({r['viewer_url']})" if _VIEWER.match(r.get("viewer_url") or "") else ""
+    calls = "-" if r.get("calls") is None else _cell(r["calls"])
     return f"| {_cell(r['file'])} | {_label(r.get('label'))} | {calls} | {_size(r.get('bytes'))} | {_verdict(r)} | {link} |"
 
 
 def _lines(items, cap, bullet="- "):
-    out = [f"{bullet}{_clip(x)}" for x in items[:cap]]
+    out = [f"{bullet}{san(x)}" for x in items[:cap]]
     if len(items) > cap:
         out.append(f"{bullet}... and {len(items) - cap} more")
     return out
@@ -57,13 +79,13 @@ def _lines(items, cap, bullet="- "):
 
 def render(result):
     task = result.get("task")
-    name = f" `{task}`" if task and task != "?" else ""
+    name = f" {san(task, 100)}" if task and task != "?" else ""
     head = [MARKER, f"## ARGUS submission check:{name} - {'PASSED' if result['ok'] else 'FAILED'}", ""]
     if result.get("hf_sha"):
-        head += [f"Hugging Face data checked at commit `{result['hf_sha']}`.", ""]
+        head += [f"Hugging Face data checked at commit `{san(result['hf_sha'], 64)}`.", ""]
     mid = []
     for c in result.get("checks", []):
-        mid.append(f"- **{'PASS' if c['ok'] else 'FAIL'}** {_clip(c['name'])}")
+        mid.append(f"- **{'PASS' if c['ok'] else 'FAIL'}** {san(c['name'])}")
         mid += _lines(c.get("details", []), MAX_DETAILS, "  - ")
     notes = result.get("notes") or []
     if notes:
@@ -90,18 +112,25 @@ def render(result):
             shown += 1
         if shown < len(rows):
             tail_note = (f"Showing the first {shown} of {len(rows)} rollouts. The full table is in the CI artifact "
-                         "`argus-ci-report` (rollouts.csv).")
+                         "`argus-check` (rollouts.csv).")
         table = head_rows + table + ([""] + [tail_note] if tail_note else []) + foot
     md = "\n".join(head + mid + table) + "\n"
     if len(md) > LIMIT:                       # only possible if checks/notes are enormous: hard stop
-        md = md[:LIMIT - 200].rsplit("\n", 1)[0] + "\n\n(Report cut short. See the CI artifact `argus-ci-report` for everything.)\n"
+        md = md[:LIMIT - 200].rsplit("\n", 1)[0] + "\n\n(Report cut short. See the CI artifact `argus-check` for everything.)\n"
     return md
+
+
+def _csv(v):
+    """A cell that starts with = + - @ (or a control character) would be a formula in a spreadsheet: prefix a single quote."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + v
+    return v
 
 
 def render_csv(rows):
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["file", "label", "calls", "bytes", "verifier_verdict", "viewer_url"])
+    w.writerow(["file", "label", "calls", "bytes", "viewer_url"])
     for r in rows:
-        w.writerow([r["file"], r.get("label"), r.get("calls"), r.get("bytes"), r.get("verdict"), r.get("viewer_url") or ""])
+        w.writerow([_csv(r["file"]), r.get("label"), r.get("calls"), r.get("bytes"), _csv(r.get("viewer_url") or "")])
     return buf.getvalue()
