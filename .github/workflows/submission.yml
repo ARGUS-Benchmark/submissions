@@ -1,0 +1,229 @@
+name: submission
+
+# Runs when a task submission issue is opened, edited or reopened (and by hand: Actions > submission > Run workflow, with the issue number).
+# Everything here is base-branch code. Nothing runs submitted code except the `verify` job, which has no token, no repository files,
+# never sees labels.json, and whose output is read as untrusted data.
+on:
+  issues:
+    types: [opened, edited, reopened]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: submission-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.issue.labels.*.name, 'submission') && github.event.issue.state == 'open')
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      should_run: ${{ steps.report.outputs.should_run }}
+      task: ${{ steps.report.outputs.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CI helper
+        run: pip install ./tools
+
+      - name: Fetch the issue body
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          gh api "repos/$REPO/issues/$N" --jq '.body // ""' > body.md
+
+      - name: Check the submission
+        run: |
+          python -m argus_ci check \
+            --issue-body body.md \
+            --work "$RUNNER_TEMP/work" \
+            --out-dir report
+
+      - name: Read the report
+        id: report
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, re
+          try:
+              r = json.load(open("report/report.json"))
+          except Exception:
+              r = {}
+          task = r.get("task")
+          if not (isinstance(task, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", task)):
+              task = ""
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"should_run={'true' if r.get('verifier_should_run') is True else 'false'}\n")
+              out.write(f"task={task}\n")
+          PY
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-check
+          path: |
+            report/report.json
+            report/rollouts.csv
+          if-no-files-found: warn
+
+      - name: Upload verifier input
+        if: steps.report.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-verify-input
+          path: report/verify-input
+          if-no-files-found: error
+
+  verify:
+    needs: check
+    if: needs.check.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions: {}
+    steps:
+      # No checkout: this job has no repository files, only the verifier input (without labels.json).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: argus-verify-input
+          path: verify-input
+
+      - name: Install the verifier
+        id: install
+        run: |
+          python -m venv "$RUNNER_TEMP/vv"
+          "$RUNNER_TEMP/vv/bin/pip" install argus-bench "argus-ci @ git+https://github.com/ARGUS-Benchmark/submissions@main#subdirectory=tools"
+          "$RUNNER_TEMP/vv/bin/pip" install -r verify-input/verifier-requirements.txt
+
+      - name: Record a failed install
+        if: failure() && steps.install.outcome == 'failure'
+        run: |
+          mkdir -p out
+          printf '{"install_failed": true}\n' > out/verdicts.json
+
+      - name: Run the verifier on every rollout
+        run: |
+          mkdir -p out
+          "$RUNNER_TEMP/vv/bin/python" -m argus_ci run-verifier \
+            --input verify-input \
+            --out out/verdicts.json \
+            --timeout 300 \
+            --deadline 7200
+
+      - name: Upload verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-verdicts
+          path: out/verdicts.json
+          if-no-files-found: warn
+
+  report:
+    needs: [check, verify]
+    if: always() && needs.check.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CI helper
+        run: pip install ./tools
+
+      - name: Download the check output
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: argus-check
+          path: check
+
+      - name: Download the verdicts
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: argus-verdicts
+          path: verdicts
+
+      - name: Render the comment
+        run: |
+          python -m argus_ci finalize \
+            --report check/report.json \
+            --verdicts verdicts/verdicts.json \
+            --out-md comment.md \
+            --out-status status.json
+
+      - name: Post the comment, set the label and the status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+          TASK: ${{ needs.check.outputs.task }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          # The single comment with the marker: update it if it exists.
+          jq -n --rawfile body comment.md '{body: $body}' > body.json
+          id=$(gh api --paginate "repos/$REPO/issues/$N/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- argus-ci-report -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" --input body.json > /dev/null
+            echo "Updated comment $id on issue $N"
+          else
+            gh api --method POST "repos/$REPO/issues/$N/comments" --input body.json > /dev/null
+            echo "Created comment on issue $N"
+          fi
+          state=$(jq -r .state status.json)
+          description=$(jq -r .description status.json)
+          if [ "$state" = "success" ]; then
+            gh issue edit "$N" --repo "$REPO" --add-label "checks passed" --remove-label "checks failed"
+          else
+            gh issue edit "$N" --repo "$REPO" --add-label "checks failed" --remove-label "checks passed"
+          fi
+          # If the review pull request exists, show the same result on it.
+          if [ -n "$TASK" ]; then
+            head=$(gh pr list --repo "$REPO" --head "task/$TASK" --state open --json headRefOid --jq '.[0].headRefOid // empty')
+            if [ -n "$head" ]; then
+              gh api --method POST "repos/$REPO/statuses/$head" \
+                -f state="$state" -f context="ARGUS submission check" -f description="$description" > /dev/null
+              echo "Status $state on $head"
+            fi
+          fi

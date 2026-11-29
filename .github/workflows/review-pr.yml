@@ -1,0 +1,117 @@
+name: review-pr
+
+# When an organizer adds the label `review` to a submission issue, this opens (or updates) the pull request `task/<name>`
+# that adds tasks/<name>/ so reviewers can comment on the files. Merging that pull request is the acceptance.
+# It also runs when the issue is edited while it has the label, to keep the pull request in sync.
+#
+# Repository setting needed once: Settings > Actions > General > Workflow permissions >
+# "Allow GitHub Actions to create and approve pull requests" must be on, or `gh pr create` fails.
+#
+# This workflow checks out main and never runs submitted code: it only copies the form text and downloads a few small files
+# (labels.json, verifier.py, ...) from Hugging Face.
+on:
+  issues:
+    types: [labeled, edited]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.state == 'open' && (
+        (github.event.action == 'labeled' && github.event.label.name == 'review') ||
+        (github.event.action == 'edited' && contains(github.event.issue.labels.*.name, 'review'))))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CI helper
+        run: pip install ./tools
+
+      - name: Fetch the issue body
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          gh api "repos/$REPO/issues/$N" --jq '.body // ""' > body.md
+
+      - name: Prepare the task folder
+        env:
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: python -m argus_ci review-files --issue-body body.md --issue-number "$N" --out-dir "$RUNNER_TEMP/review"
+
+      - name: Update the branch and the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/review"
+          name=$(tr -d '[:space:]' < "$out/name.txt")
+          sha=$(tr -d '[:space:]' < "$out/sha.txt")
+          if ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$ ]] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Unexpected task name or commit" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "task/$name" main
+          rm -rf "tasks/$name"
+          mkdir -p tasks
+          cp -r "$out/tasks/$name" "tasks/$name"
+          git add -A "tasks/$name"
+          if git diff --cached --quiet; then
+            echo "tasks/$name is already on main. Nothing to do."
+            exit 0
+          fi
+          git commit -q -m "Task $name from #$N (HF $sha)"
+          git push --force origin "task/$name"
+          head=$(git rev-parse HEAD)
+          open=$(gh pr list --repo "$REPO" --head "task/$name" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$open" ]; then
+            body=$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
+              "Task \`$name\`, submitted in #$N. Data: https://huggingface.co/datasets/argus-benchmark/submissions/tree/$sha/$name" \
+              "Reviewers: comment on the files in this pull request." \
+              "The submitter updates it by editing issue #$N. Do not push to this branch: it is rewritten from the issue." \
+              "Closes #$N")
+            gh pr create --repo "$REPO" --base main --head "task/$name" --title "Task: $name" --body "$body"
+          fi
+          passed=$(gh issue view "$N" --repo "$REPO" --json labels --jq '[.labels[].name] | index("checks passed") != null')
+          if [ "$passed" = "true" ]; then
+            state=success
+            description="Checks passed on issue #$N"
+          else
+            state=failure
+            description="See the check on issue #$N"
+          fi
+          gh api --method POST "repos/$REPO/statuses/$head" \
+            -f state="$state" -f context="ARGUS submission check" -f description="$description" > /dev/null
