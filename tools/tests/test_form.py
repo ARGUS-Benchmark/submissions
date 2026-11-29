@@ -8,8 +8,8 @@ my_task
 ## Authors
 A. Person (Uni)
 
-## Reviewer OpenReview ID
-~Some_One1
+## Reviewer GitHub username
+someone
 
 ## Model
 Qwen/Qwen3-1.7B

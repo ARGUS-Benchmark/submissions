@@ -4,7 +4,7 @@ import re
 from . import CANARY
 
 OPTIONAL = ["Model organism training", "Notes"]
-REQUIRED = ["Task name", "Authors", "Reviewer OpenReview ID", "Model", "Setting", "The misbehavior",
+REQUIRED = ["Task name", "Authors", "Reviewer GitHub username", "Model", "Setting", "The misbehavior",
             "Naturalness", "Verification", "Rollouts on Hugging Face"]
 _CANON = {n.lower(): n for n in REQUIRED + OPTIONAL}
 _FENCE = re.compile(r"^[ \t]{0,3}(```|~~~)")

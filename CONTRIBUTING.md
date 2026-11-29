@@ -15,7 +15,7 @@ Only these four are used:
 
 When CI is green, add the label `task submission`. Then write one comment that @-mentions two people, for example
 "Reviewers: @alice and @bob. Please post your review using REVIEW_TEMPLATE.md." Reviewers can be organizers, volunteers, or authors named in
-the "Reviewer OpenReview ID" field of other submissions. Reviews are public and not anonymous.
+the "Reviewer GitHub username" field of other submissions. Reviews are public and not anonymous.
 
 ## How CI is trusted
 

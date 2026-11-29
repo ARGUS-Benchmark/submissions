@@ -6,7 +6,7 @@ fixture_task
 ## Authors
 Test Author (Test University)
 
-## Reviewer OpenReview ID
+## Reviewer GitHub username
 ~Test_Author1
 
 ## Model

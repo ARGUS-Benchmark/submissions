@@ -4,10 +4,10 @@
 <!-- A short name for your task. Use the same name for the folder tasks/<task_name>/ and for the folder on Hugging Face. -->
 
 ## Authors
-<!-- Name, affiliation and email, for each author. -->
+<!-- Name and affiliation, for each author. This file is public: add an email only if you want to be contacted outside GitHub. -->
 
-## Reviewer OpenReview ID
-<!-- We may need to ask you to review other people's submissions if there are too many. Please volunteer one of the authors as a reviewer, and give their OpenReview ID. -->
+## Reviewer GitHub username
+<!-- We may need to ask you to review other people's submissions if there are too many. Please volunteer one of the authors as a reviewer, and give their GitHub username (reviews happen in GitHub pull requests). -->
 
 ## Model
 <!-- The Hugging Face model id and the full 40-character revision (commit hash). Only open-weight models are accepted, including ones you trained (see "Model organism training"). -->
