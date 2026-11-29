@@ -46,7 +46,7 @@ def _describe(e, input_dir):
     msg = f"{type(e).__name__}: {e}".replace(str(root) + os.sep, "").replace(str(root), ".")
     hint = ""
     if isinstance(e, FileNotFoundError) and "artifacts" in msg and not (root / "artifacts").exists():
-        hint = " Your upload has no artifacts/ folder."
+        hint = ". Your upload has no artifacts/ folder."
     return msg[:230] + where + hint
 
 
