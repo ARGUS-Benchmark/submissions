@@ -144,13 +144,23 @@ def _load_labels(path):
     return labels, None
 
 
-def folders_hint(ref, sha, name):
-    """A sentence about what the Hugging Face upload actually contains, for naming mistakes. Empty if it cannot be found out."""
+MATCH_NAME = "Task name matches the folder on Hugging Face"
+
+
+class NameMismatch(hf.LinkError):
+    """The link points to a folder whose name is not the Task name."""
+
+
+def name_mismatch(ref, sha, name):
+    """If the upload has folders but none is called `name`: a plain message saying so and how to fix it. Else None."""
     folders = hf.top_folders(ref, sha)
-    if not folders:
-        return ""
-    return (f" The upload contains the top-level folder(s) {', '.join('`' + f + '`' for f in folders)}. "
-            f"Rename the folder to `{name}` (exactly like the Task name field) and upload again, or change the Task name field.")
+    if not folders or name in folders:
+        return None
+    if len(folders) == 1:
+        return (f"Your Task name is `{name}`, but the folder you uploaded to Hugging Face is called `{folders[0]}`. The two must be the same. "
+                f"Easiest fix: edit this issue and change the Task name to `{folders[0]}`.")
+    return (f"Your Task name is `{name}`, but your Hugging Face upload has no folder with that name. It has the folders "
+            f"{', '.join('`' + f + '`' for f in folders)}. The Task name must be the same as your folder's name: edit this issue and change it.")
 
 
 def resolve_submission(fields, res=None):
@@ -165,8 +175,8 @@ def resolve_submission(fields, res=None):
     if res is not None:
         res.d["hf_sha"] = sha
     if ref.path != name:
-        raise hf.LinkError(f"The link points to the folder `{ref.path}` of the dataset, but the Task name field says `{name}`. "
-                           f"The folder on Hugging Face must be named exactly like the Task name field.{folders_hint(ref, sha, name)}")
+        raise NameMismatch(f"Your Task name is `{name}`, but the link points to the folder `{ref.path}` on Hugging Face. The two must be the same. "
+                           f"Easiest fix: edit this issue and change the Task name to `{ref.path}`.")
     return name, ref, sha, hf.list_files(ref, sha)
 
 
@@ -190,17 +200,23 @@ def _check_steps(res, args):
     res.passed("Task name is valid")
     try:
         _, ref, sha, files = resolve_submission(fields, res)
+    except NameMismatch as e:
+        res.passed("Hugging Face link works")
+        res.fail(MATCH_NAME, str(e))
     except hf.LinkError as e:
         res.fail("Hugging Face link works", str(e))
     except hf.HFUnavailable as e:
         res.note("Hugging Face was unreachable. This is a problem on our side, not in your submission.")
         res.fail("Hugging Face link works", str(e))
     on_hf = _rollout_names(files, ref.path)
-    if not any(p.startswith(ref.path.rstrip("/") + "/rollouts/") for p, _ in files):
-        res.fail("Hugging Face link works", f"No files found in `{ref.path}/rollouts/` at commit `{sha}`. Upload your rollouts to the folder "
-                                           f"`{ref.path}/rollouts/` of the dataset `{HF_REPO}` and check that the link points to that upload."
-                                           + folders_hint(ref, sha, name))
     res.passed("Hugging Face link works", [f"Pinned to commit `{sha}`."])
+    if not any(p.startswith(ref.path.rstrip("/") + "/rollouts/") for p, _ in files):
+        why = name_mismatch(ref, sha, name)
+        if why:
+            res.fail(MATCH_NAME, why)
+        res.fail("Rollouts are on Hugging Face", f"Your folder `{ref.path}` on Hugging Face has no `rollouts/` folder with files in it (at commit `{sha}`). "
+                                                 f"Put your rollouts in `{ref.path}/rollouts/`, upload again, and paste the new link in the issue.")
+    res.passed(MATCH_NAME)
     present = {p.rsplit("/", 1)[-1] for p in _code_files(files, ref.path)}
     absent = [f for f in REQUIRED_FILES if f not in present]
     if absent:

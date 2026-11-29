@@ -61,7 +61,7 @@ def test_hf_readme_does_not_override_ours(tmp_path, fake_hf):
     (dict(Setting="_No response_"), "Setting"),
     (dict(Agreement="- [ ] x"), "Agreement"),
     (dict(Rollouts_on_Hugging_Face="nothing"), "No link"),
-    (dict(Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/main/other"), "named exactly like"),
+    (dict(Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/main/other"), "must be the same"),
 ])
 def test_review_files_fails_clearly(tmp_path, fake_hf, capsys, over, msg):
     rc, out = run_review(tmp_path, **over)

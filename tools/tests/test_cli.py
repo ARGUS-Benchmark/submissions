@@ -34,7 +34,7 @@ def test_check_happy_path(tmp_path, fake_hf):
     rep, md, out = run_check(tmp_path)
     assert rep["ok"] is True, rep["checks"]
     assert [c["name"] for c in rep["checks"]] == [
-        "Form is filled in", "Task name is valid", "Hugging Face link works", "Required files are present", "labels.json is valid",
+        "Form is filled in", "Task name is valid", "Hugging Face link works", "Task name matches the folder on Hugging Face", "Required files are present", "labels.json is valid",
         "labels.json matches the rollouts on Hugging Face", "Rollouts downloaded", "Submission is complete and well-formed"]
     assert rep["verifier_should_run"] is True and rep["hf_sha"] == OTHER_SHA
     joined = Path(rep["joined_dir"])
@@ -114,10 +114,8 @@ def test_folder_name_mismatch_lists_the_folders_of_the_upload(tmp_path, fake_hf)
     shutil.copytree(main_root / "somebody_elses_task", fake_hf.root / "somebody_elses_task")
     rep, _, _ = run_check(tmp_path, Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/refs/pr/3/my_other_name")
     d = details(rep)
-    assert rep["ok"] is False and failed(rep)[0]["name"] == "Hugging Face link works"
-    assert "`my_other_name`" in d and "`fixture_task`" in d and "named exactly like the Task name" in d
-    assert "somebody_elses_task" not in d                      # folders that are already on main are not listed
-    assert "fixture_task" in d
+    assert rep["ok"] is False and failed(rep)[0]["name"] == "Task name matches the folder on Hugging Face"
+    assert "`my_other_name`" in d and "change the Task name to `my_other_name`" in d
 
 
 def test_folder_listing_is_capped_at_ten(tmp_path, fake_hf):
@@ -126,9 +124,11 @@ def test_folder_listing_is_capped_at_ten(tmp_path, fake_hf):
     fake_hf.roots["main"] = main_root
     for i in range(15):
         (fake_hf.root / f"other_{i:02d}" / "rollouts").mkdir(parents=True)
-    rep, _, _ = run_check(tmp_path, Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/refs/pr/3/other_00")
+    rep, _, _ = run_check(tmp_path, Task_name="missing_task",
+                          Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/discussions/3")
     d = details(rep)
-    listed = d.split("contains the top-level folder(s)")[1].split(". Rename")[0]
+    assert failed(rep)[0]["name"] == "Task name matches the folder on Hugging Face"
+    listed = d.split("It has the folders")[1].split(". The Task name")[0]
     assert listed.count("`") == 20 and "other_14" not in listed        # 10 names, each in backticks
 
 
@@ -136,7 +136,7 @@ def test_no_files_in_rollouts_names_actual_folders(tmp_path, fake_hf):
     shutil.rmtree(fake_hf.root / "fixture_task" / "rollouts")
     rep, _, _ = run_check(tmp_path)
     d = details(rep)
-    assert rep["ok"] is False and "rollouts/" in d and failed(rep)[0]["name"] == "Hugging Face link works"
+    assert rep["ok"] is False and "rollouts/" in d and failed(rep)[0]["name"] == "Rollouts are on Hugging Face"
 
 
 def test_wrong_folder_on_discussion_link_is_explained(tmp_path, fake_hf):
