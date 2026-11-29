@@ -13,7 +13,8 @@ body:
     id: task_name
     attributes:
       label: Task name
-      description: A short name for your task. It must be the same as the name of your folder on Hugging Face. Use letters, digits, `_`, `-` and `.`.
+      description: A short name for your task. It must be the same as the name of your folder on Hugging Face. Use letters, digits, `_`, `-` and `.`. No spaces.
+      placeholder: shutdown_sabotage
     validations:
       required: true
   - type: textarea
@@ -26,15 +27,25 @@ body:
   - type: input
     id: reviewer
     attributes:
-      label: Reviewer GitHub username
-      description: We may need to ask you to review other people's submissions if there are too many. Please volunteer one of the authors as a reviewer, and give their GitHub username (reviews happen in GitHub pull requests).
+      label: Reviewer GitHub usernames
+      description: One or more authors who agree to review other submissions if we receive many. Separate the usernames with commas or spaces, with or without @. Reviews happen in GitHub pull requests.
+      placeholder: octocat, @hubot
     validations:
       required: true
   - type: input
     id: model
     attributes:
       label: Model
-      description: The Hugging Face model id and the full 40-character revision (commit hash). Only open-weight models are accepted, including ones you trained (see "Model organism training").
+      description: The Hugging Face model id of the open-weight model that produced the rollouts, including one you trained (see "Model organism training"). The model must be public (or gated) on Hugging Face.
+      placeholder: Qwen/Qwen3-8B
+    validations:
+      required: true
+  - type: input
+    id: model_revision
+    attributes:
+      label: Model revision
+      description: The full 40-character commit hash of the model, from its page on Hugging Face (Files and versions). Not a branch name or a short hash.
+      placeholder: b968826d9c46dd6066d109eabc6255188de91218
     validations:
       required: true
   - type: textarea

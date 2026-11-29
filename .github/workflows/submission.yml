@@ -56,6 +56,8 @@ jobs:
           gh api "repos/$REPO/issues/$N" --jq '.body // ""' > body.md
 
       - name: Check the submission
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python -m argus_ci check \
             --issue-body body.md \

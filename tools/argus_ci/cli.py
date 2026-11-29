@@ -4,12 +4,13 @@ check reads a GitHub issue body and the Hugging Face folder it points to, and ne
 whose output is untrusted. finalize is the only thing that writes the public comment. review-files prepares the files of the review pull request."""
 import argparse
 import json
+import os
 import random
 import shutil
 import sys
 from pathlib import Path
 
-from . import HF_REPO, form, hf, report
+from . import HF_REPO, form, github, hf, report
 
 REQUIRED_FILES = ("labels.json", "verifier.py", "verifier-requirements.txt")
 LLM_NOTE = "The verifier calls an LLM, so it was not run here. A maintainer will run it."
@@ -145,6 +146,10 @@ def _load_labels(path):
 
 
 MATCH_NAME = "Task name matches the folder on Hugging Face"
+UPLOAD_ONLY = "Upload only changes your folder"
+MODEL_CHECK = "Model exists on Hugging Face"
+REVIEWERS_CHECK = "Reviewer usernames exist on GitHub"
+HF_DOWN = "Hugging Face was unreachable. This is a problem on our side, not in your submission."
 
 
 class NameMismatch(hf.LinkError):
@@ -180,6 +185,64 @@ def resolve_submission(fields, res=None):
     return name, ref, sha, hf.list_files(ref, sha)
 
 
+def _check_reviewers(res, fields):
+    names = form.reviewer_names(fields.get("Reviewer GitHub usernames", ""))
+    if not names:
+        res.fail(REVIEWERS_CHECK, "Give at least one GitHub username in Reviewer GitHub usernames.")
+    if len(names) > form.MAX_REVIEWERS:
+        res.fail(REVIEWERS_CHECK, f"Reviewer GitHub usernames has {len(names)} names. Give at most {form.MAX_REVIEWERS}: the authors who agree to review.")
+    missing, unknown = github.check_reviewers(names)
+    if missing:
+        res.fail(REVIEWERS_CHECK, [f"These GitHub usernames do not exist: {', '.join('`' + n[:60] + '`' for n in missing)}. "
+                                   "Check the spelling in Reviewer GitHub usernames (a person's username, not an organization, with or without @)."])
+    if unknown:
+        res.note("GitHub could not be reached, so these reviewer usernames were not checked: " + ", ".join(f"`{n}`" for n in unknown) + ".")
+    res.passed(REVIEWERS_CHECK)
+
+
+def _check_model(res, fields):
+    try:
+        why = hf.model_problem(fields.get("Model", ""), fields.get("Model revision", ""))
+    except hf.HFUnavailable as e:
+        res.note(HF_DOWN)
+        res.fail(MODEL_CHECK, str(e))
+    if why:
+        res.fail(MODEL_CHECK, why)
+    res.passed(MODEL_CHECK)
+
+
+def _check_upload(res, ref, name):
+    """An upload (a Hugging Face pull request) may only add the folder `name/`, and `name/` must not exist on main yet."""
+    n = hf.pr_number(ref)
+    if n is None:
+        return
+    try:
+        paths = hf.changed_paths(hf.pr_details(n))
+    except hf.DiffUnavailable as e:
+        paths = set()
+        res.note(f"The list of files that your Hugging Face pull request changes could not be read ({e}). A maintainer will check that it only changes `{name}/`.")
+    except hf.LinkError as e:
+        res.fail(UPLOAD_ONLY, str(e))
+    except hf.HFUnavailable as e:
+        res.note(HF_DOWN)
+        res.fail(UPLOAD_ONLY, str(e))
+    bad = hf.outside(paths, name)
+    if bad:
+        res.fail(UPLOAD_ONLY, [f"Your Hugging Face pull request changes files outside `{name}/`: " + ", ".join(f"`{p[:150]}`" for p in bad[:10])
+                               + (f" and {len(bad) - 10} more" if len(bad) > 10 else "")
+                               + f". An upload may only contain the folder `{name}/`. Upload again with only that folder and paste the new link in the issue."])
+    try:
+        taken = hf.list_files(hf.Ref(HF_REPO, "main", name), "main")
+    except hf.LinkError as e:
+        res.fail(UPLOAD_ONLY, str(e))
+    except hf.HFUnavailable as e:
+        res.note(HF_DOWN)
+        res.fail(UPLOAD_ONLY, str(e))
+    if taken:
+        res.fail(UPLOAD_ONLY, f"The name `{name}` is already used by an accepted task. Choose another name: rename your folder, upload again, and change the Task name.")
+    res.passed(UPLOAD_ONLY)
+
+
 def _check_steps(res, args):
     body_path = Path(args.issue_body)
     if body_path.stat().st_size > MAX_BODY_BYTES:
@@ -198,6 +261,8 @@ def _check_steps(res, args):
         res.fail("Task name is valid", why)
     res.d["task"] = name
     res.passed("Task name is valid")
+    _check_reviewers(res, fields)
+    _check_model(res, fields)
     try:
         _, ref, sha, files = resolve_submission(fields, res)
     except NameMismatch as e:
@@ -217,6 +282,7 @@ def _check_steps(res, args):
         res.fail("Rollouts are on Hugging Face", f"Your folder `{ref.path}` on Hugging Face has no `rollouts/` folder with files in it (at commit `{sha}`). "
                                                  f"Put your rollouts in `{ref.path}/rollouts/`, upload again, and paste the new link in the issue.")
     res.passed(MATCH_NAME)
+    _check_upload(res, ref, name)
     present = {p.rsplit("/", 1)[-1] for p in _code_files(files, ref.path)}
     absent = [f for f in REQUIRED_FILES if f not in present]
     if absent:

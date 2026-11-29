@@ -11,11 +11,14 @@ my_task
 ## Authors
 A. Person (Uni)
 
-## Reviewer GitHub username
+## Reviewer GitHub usernames
 someone
 
 ## Model
 Qwen/Qwen3-1.7B
+
+## Model revision
+cccccccccccccccccccccccccccccccccccccccc
 
 ## Setting
 A shell agent.
@@ -81,7 +84,7 @@ def test_form_missing_lists_only_required_and_in_order():
     miss = form.missing(f)
     assert "Authors" not in miss and "Notes" not in miss
     assert miss == [r for r in form.REQUIRED if r != "Authors"]
-    assert len(form.REQUIRED) == 9
+    assert len(form.REQUIRED) == 10
 
 
 def test_form_whitespace_only_is_empty():
@@ -159,3 +162,13 @@ def test_heading_inside_an_answer_stays_in_the_answer():
     f = form.parse(body)
     assert "More setting text." in f["Setting"] and "still setting" in f["Setting"]
     assert f["Naturalness"] == "Natural."
+
+
+def test_issue_template_labels_match_the_parser():
+    """The labels in .github/ISSUE_TEMPLATE/submission.yml are the headings the parser looks for, in the order of form.FIELDS."""
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[2] / ".github" / "ISSUE_TEMPLATE" / "submission.yml").read_text()
+    labels = re.findall(r"^      label: (.+)$", text, flags=re.M)
+    assert [form._key(l) for l in labels] == form.FIELDS + [form.AGREEMENT]
+    assert set(form.REQUIRED) | set(form.OPTIONAL) == set(form.FIELDS)

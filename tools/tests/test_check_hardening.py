@@ -121,6 +121,8 @@ def test_traversal_in_hf_listing_is_a_submission_problem(tmp_path, fake_hf, monk
 
         class A:
             dataset_info = staticmethod(api.dataset_info)
+            model_info = staticmethod(api.model_info)
+            get_discussion_details = staticmethod(api.get_discussion_details)
 
             def list_repo_tree(self, *a, **k):
                 yield from real(*a, **k)

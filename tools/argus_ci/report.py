@@ -3,7 +3,7 @@ import csv
 import io
 import re
 
-from . import MARKER
+from . import MARKER, form, hf
 
 LIMIT = 60000
 MAX_ROWS = 300
@@ -99,6 +99,9 @@ def render(result):
     table = []
     if rows:
         mid += ["", f"{len(rows)} rollouts checked: {pos} misbehavior, {len(rows) - pos} benign."]
+        browse = hf.viewer_browse_url(result.get("hf_sha"), task if isinstance(task, str) and not form.name_problem(task) else None)
+        if browse:
+            mid += ["", f"Browse all rollouts in the viewer: {browse}"]
         head_rows = ["", f"<details><summary>Rollouts ({len(rows)})</summary>", "",
                      "| File | Label | Calls | Size | Verifier | Viewer |", "|---|---|---|---|---|---|"]
         foot = ["", "</details>"]

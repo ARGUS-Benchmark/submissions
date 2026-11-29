@@ -5,12 +5,12 @@ Checkboxes are `- [X] text` or `- [ ] text`."""
 import re
 
 OPTIONAL = ["Model organism training", "Notes"]
-REQUIRED = ["Task name", "Authors", "Reviewer GitHub username", "Model", "Setting", "The misbehavior",
+REQUIRED = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior",
             "Naturalness", "Verification", "Rollouts on Hugging Face"]
 AGREEMENT = "Agreement"
 AGREE_LICENSE = "I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license."
 AGREE_MODEL = "Model outputs were generated entirely by the model (no prefilling or manual edits)."
-FIELDS = ["Task name", "Authors", "Reviewer GitHub username", "Model", "Setting", "The misbehavior", "Naturalness",
+FIELDS = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior", "Naturalness",
           "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes"]      # the order of the issue form
 _CANON = {n.lower(): n for n in REQUIRED + OPTIONAL + [AGREEMENT]}
 NAME_RULE = ("A task name may use letters, digits, `_`, `-` and `.`, must start with a letter or digit, must not contain `..`, "
@@ -106,3 +106,26 @@ def name_problem(name):
     if (not _NAME.fullmatch(name or "") or ".." in name or name.endswith(".") or name.endswith(".lock")):
         return f"`{(name or '')[:100]}` is not a valid task name. {NAME_RULE}"
     return None
+
+
+_GH_USER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+MAX_REVIEWERS = 10
+
+
+def reviewer_names(text):
+    """Split the Reviewer GitHub usernames field (commas or whitespace, with or without @, or a github.com link) -> list of names, no duplicates."""
+    names = []
+    for tok in re.split(r"[\s,;]+", text or ""):
+        tok = tok.strip().rstrip(".")
+        for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
+            if tok.lower().startswith(prefix):
+                tok = tok[len(prefix):].split("/")[0]
+        tok = tok.lstrip("@")
+        if tok and tok.lower() not in [n.lower() for n in names]:
+            names.append(tok)
+    return names
+
+
+def valid_username(name):
+    """True if `name` has the shape of a GitHub username (checked before it is put into a URL)."""
+    return bool(_GH_USER.fullmatch(name or "")) and "--" not in name

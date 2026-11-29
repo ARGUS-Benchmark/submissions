@@ -34,7 +34,8 @@ def test_check_happy_path(tmp_path, fake_hf):
     rep, md, out = run_check(tmp_path)
     assert rep["ok"] is True, rep["checks"]
     assert [c["name"] for c in rep["checks"]] == [
-        "Form is filled in", "Task name is valid", "Hugging Face link works", "Task name matches the folder on Hugging Face", "Required files are present", "labels.json is valid",
+        "Form is filled in", "Task name is valid", "Reviewer usernames exist on GitHub", "Model exists on Hugging Face", "Hugging Face link works",
+        "Task name matches the folder on Hugging Face", "Upload only changes your folder", "Required files are present", "labels.json is valid",
         "labels.json matches the rollouts on Hugging Face", "Rollouts downloaded", "Submission is complete and well-formed"]
     assert rep["verifier_should_run"] is True and rep["hf_sha"] == OTHER_SHA
     joined = Path(rep["joined_dir"])
