@@ -37,11 +37,26 @@ def _bad(why):
                      f"https://huggingface.co/datasets/{HF_REPO}/tree/<revision>/<task_name>).")
 
 
+_LINK = re.compile(r"(?:https?://|(?<![\w./@-])(?:www\.)?(?:huggingface\.co|hf\.co)/)[^\s<>()\[\]\"']+")
+
+
+def find_links(text):
+    """Every distinct link in the field, in order. A link without `https://` (huggingface.co/...) gets it."""
+    out = []
+    for m in _LINK.finditer(text or ""):
+        link = m.group(0).rstrip(".,;:!?)")         # punctuation that follows a link in a sentence is not part of it
+        if not link.lower().startswith("http"):
+            link = "https://" + link
+        if link.rstrip("/") not in [x.rstrip("/") for x in out]:
+            out.append(link)
+    return out
+
+
 def parse_link(url, task_name):
-    m = re.search(r"https?://[^\s<>()\[\]\"']+", url or "")
-    if not m:
+    links = find_links(url)
+    if not links:
         raise _bad("No link found.")
-    link = m.group(0).rstrip(".,;:!?)")             # punctuation that follows a link in a sentence is not part of it
+    link = links[0]
     u = urlparse(link)
     if (u.hostname or "").lower() not in ("huggingface.co", "www.huggingface.co", "hf.co"):
         raise _bad(f"`{link}` is not a huggingface.co link.")
@@ -119,20 +134,21 @@ def list_files(ref, sha):
         raise LinkError(f"Hugging Face refused to list `{ref.path}` at `{sha}`.") from e
 
 
-def top_folders(ref, sha, limit=10):
-    """Best effort, never raises: names of the top-level folders at commit `sha`. For a pull request or a commit, the folders that are
-    not on main (those are the submitter's); if there are none, all of them. At most `limit` names."""
-    def names(rev):
-        return sorted(f.path for f in HfApi().list_repo_tree(ref.repo_id, recursive=False, revision=rev, repo_type="dataset")
-                      if getattr(f, "size", None) is None and "/" not in f.path)
+def top_level(ref, sha, limit=10):
+    """Best effort, never raises: (folders, files) at the top level of the dataset at commit `sha`. For a pull request or a commit, only
+    what is not on main (that is the submitter's); if nothing is new, everything. At most `limit` folders."""
+    def entries(rev):
+        got = list(HfApi().list_repo_tree(ref.repo_id, recursive=False, revision=rev, repo_type="dataset"))
+        return ({f.path for f in got if getattr(f, "size", None) is None and "/" not in f.path},
+                {f.path for f in got if getattr(f, "size", None) is not None and "/" not in f.path})
     try:
-        top = names(sha)
+        dirs, files = entries(sha)
         if ref.revision != "main":
-            new = sorted(set(top) - set(names("main")))
-            top = new or top
-        return top[:limit]
+            old_dirs, old_files = entries("main")
+            dirs, files = (dirs - old_dirs) or dirs, (files - old_files) or files
+        return sorted(dirs)[:limit], sorted(files)
     except Exception:
-        return []
+        return [], []
 
 
 def download(ref, sha, dest, files):
@@ -168,6 +184,15 @@ _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._
 _SHA40 = re.compile(r"[0-9a-fA-F]{40}")
 
 
+def revision_problem(revision, what):
+    """None if `revision` is a full 40-character commit hash, else a plain message. `what` names the field, like "The Model revision"."""
+    if _SHA40.fullmatch(revision):
+        return None
+    return (f"{what} `{str(revision)[:100]}` is not a full 40-character commit hash (digits and the letters a to f). "
+            "A branch name or a short hash is not accepted. On the model's page open Files and versions, click the latest commit, "
+            "and copy the full hash.")
+
+
 def model_problem(model, revision):
     """None if `model` exists on Hugging Face (public or gated) and `revision` is exactly one of its 40-character commits.
     Else a plain message for the submitter. Raises HFUnavailable when Hugging Face does not answer."""
@@ -175,10 +200,9 @@ def model_problem(model, revision):
     if not _MODEL_ID.fullmatch(model):
         return (f"`{model[:100]}` is not a Hugging Face model id. Use the form `organization/name`, for example `Qwen/Qwen3-8B`, "
                 "exactly as on the model's page.")
-    if not _SHA40.fullmatch(revision):
-        return (f"The Model revision `{revision[:100]}` is not a full 40-character commit hash (digits and the letters a to f). "
-                "A branch name or a short hash is not accepted. On the model's page open Files and versions, click the latest commit, "
-                "and copy the full hash.")
+    why = revision_problem(revision, "The Model revision")
+    if why:
+        return why
     try:
         info = _retry(lambda: HfApi().model_info(model, revision=revision.lower()), f"read the model `{model}`")
     except hf_errors.RevisionNotFoundError:

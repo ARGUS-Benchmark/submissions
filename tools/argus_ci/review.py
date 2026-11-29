@@ -11,6 +11,12 @@ MAX_FILE_BYTES = 5_000_000
 MAX_FILES = 50
 
 
+def _copy_to_github(path):
+    """Not a dotfile (.DS_Store), not in __pycache__, and not the submitter's own README.md: the bot writes the README."""
+    parts = path.split("/")
+    return not parts[-1].startswith(".") and "__pycache__" not in parts and parts[-1] != "README.md"
+
+
 class ReviewError(Exception):
     pass
 
@@ -42,7 +48,7 @@ def review_files(body, number, out_dir):
     except hf.HFUnavailable as e:
         raise ReviewError(str(e)) from e
     names = set(cli._code_files(files, ref.path))
-    code = [(p, s) for p, s in files if p in names]
+    code = [(p, s) for p, s in files if p in names and _copy_to_github(p)]
     present = {p.rsplit("/", 1)[-1] for p, _ in code}
     absent = [f for f in cli.REQUIRED_FILES if f not in present]
     if absent:

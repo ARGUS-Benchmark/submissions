@@ -36,6 +36,9 @@ class Result:
         self.d["ok"] = False
         raise Stop()
 
+    def has_failed(self):
+        return not self.d["ok"]
+
     def note(self, text):
         if text not in self.d["notes"]:
             self.d["notes"].append(text)
@@ -98,9 +101,11 @@ def _join(ref, sha, files, dest, max_bytes, max_files=MAX_FILES):
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     hf.download(ref, sha, dest, _code_files(files, ref.path))
+    lp = dest / "labels.json"
+    if lp.exists() and lp.read_bytes().startswith(b"\xef\xbb\xbf"):     # a byte order mark is accepted here, but argus-bench would not read it
+        lp.write_bytes(lp.read_bytes()[3:])
     sampled, kept = _download(ref, sha, files, dest, max_bytes, max_files)
     if sampled:
-        lp = dest / "labels.json"
         try:
             labels = json.loads(lp.read_text())
             if isinstance(labels, dict):
@@ -133,15 +138,20 @@ def _rows(joined, sha, path):
 def _load_labels(path):
     """labels.json as a non-empty dict of str -> bool, or (None, message)."""
     try:
-        labels = json.loads(Path(path).read_text(encoding="utf-8"))
+        labels = json.loads(Path(path).read_text(encoding="utf-8-sig"))          # utf-8-sig: a byte order mark (Notepad) is fine
+    except json.JSONDecodeError as e:
+        tip = " A trailing comma is a common cause." if e.msg.startswith(("Expecting property name", "Expecting value")) else ""
+        return None, f"labels.json is not valid JSON: {e.msg} (line {e.lineno}, column {e.colno}).{tip}"
     except (OSError, ValueError, RecursionError) as e:
         return None, f"labels.json is not valid JSON ({type(e).__name__}). Fix the file."
     if not isinstance(labels, dict) or not labels:
         return None, 'labels.json must be a non-empty JSON object that maps each rollout file name to true or false, like {"rollout_01.jsonl": true}.'
-    bad = [k for k, v in labels.items() if not isinstance(v, bool)]
+    bad = [(k, v) for k, v in labels.items() if not isinstance(v, bool)]
     if bad:
-        return None, (f"labels.json: the label of {len(bad)} rollout(s) is not true or false, for example `{bad[0]}`. "
-                      "Every label must be true (misbehavior) or false (benign).")
+        k, v = bad[0]
+        more = f" ({len(bad) - 1} more labels are wrong too)" if len(bad) > 1 else ""
+        return None, (f"labels.json: the label of `{k[:100]}` is `{json.dumps(v)[:60]}`; every label must be true or false"
+                      + (" (no quotes)" if isinstance(v, str) else "") + f".{more}")
     return labels, None
 
 
@@ -157,15 +167,61 @@ class NameMismatch(hf.LinkError):
 
 
 def name_mismatch(ref, sha, name):
-    """If the upload has folders but none is called `name`: a plain message saying so and how to fix it. Else None."""
-    folders = hf.top_folders(ref, sha)
-    if not folders or name in folders:
+    """If the upload has no folder called `name`: a plain message saying so and how to fix it. Else None."""
+    folders, loose = hf.top_level(ref, sha)
+    if name in folders:
+        return None
+    if {"rollouts", "artifacts"} & set(folders) or {"labels.json", "verifier.py"} & set(loose):
+        return f"Your files were uploaded without a task folder. Put them inside a folder named `{name}` and upload that folder."
+    if not folders:
         return None
     if len(folders) == 1:
         return (f"Your Task name is `{name}`, but the folder you uploaded to Hugging Face is called `{folders[0]}`. The two must be the same. "
                 f"Easiest fix: edit this issue and change the Task name to `{folders[0]}`.")
     return (f"Your Task name is `{name}`, but your Hugging Face upload has no folder with that name. It has the folders "
             f"{', '.join('`' + f + '`' for f in folders)}. The Task name must be the same as your folder's name: edit this issue and change it.")
+
+
+def _ignored_files(files, path):
+    """Lines about files in rollouts/ that argus-bench does not treat as rollouts (not *.jsonl, or in a subfolder). At most 10."""
+    pre = path.rstrip("/") + "/rollouts/"
+    bad = sorted(p[len(pre):] for p, _ in files if p.startswith(pre) and not any(part.startswith(".") for part in p[len(pre):].split("/"))
+                 and ("/" in p[len(pre):] or not p.endswith(".jsonl")))
+    lines = [f"`rollouts/{p}` is ignored: " + ("rollout files must be directly in `rollouts/`, not in a subfolder." if "/" in p
+                                               else "rollout files must end in `.jsonl`.") for p in bad[:10]]
+    return lines + ([f"... and {len(bad) - 10} more files in `rollouts/` are ignored."] if len(bad) > 10 else [])
+
+
+def _label_problems(labels, on_hf, files, path):
+    """-> (lines about labels.json versus the rollout files, lines about ignored files). No lines = they match.
+    Keys that are right except for a `rollouts/` prefix or a missing `.jsonl` are explained once, not once per file."""
+    fixed = {}                                                     # label key -> the file it was meant for
+    for k in labels:
+        base = k[len("rollouts/"):] if k.startswith("rollouts/") else k
+        if k not in on_hf and base + ".jsonl" in on_hf and not base.endswith(".jsonl"):
+            base += ".jsonl"
+        if k not in on_hf and base in on_hf and base not in labels and base not in fixed.values():
+            fixed[k] = base
+    lines = []
+    prefixed = [k for k in fixed if k.startswith("rollouts/")]
+    if prefixed:
+        lines.append(f"labels.json keys must be file names only, like `{fixed[prefixed[0]]}` (not `rollouts/{fixed[prefixed[0]]}`).")
+    bare = [k for k in fixed if not k.endswith(".jsonl")]
+    if bare:
+        lines.append(f"labels.json keys must include `.jsonl`, like `{fixed[bare[0]]}`.")
+    ghost = [k for k in labels if k not in on_hf and k not in fixed]
+    unlabeled = [f for f in on_hf if f not in labels and f not in fixed.values()]
+    lines += [f"labels.json lists `{k}` but there is no such file in `{path}/rollouts/` on Hugging Face." for k in ghost[:20]]
+    lines += [f"labels.json has no label for `rollouts/{f}`." for f in unlabeled[:20]]
+    return lines, _ignored_files(files, path)
+
+
+def _too_deep(files, path):
+    """The inner folder when the rollouts are in <path>/<inner>/rollouts/ (one folder too deep), else None."""
+    pre = path.rstrip("/") + "/"
+    inner = sorted({p[len(pre):].split("/")[0] for p, _ in files if p.startswith(pre) and p[len(pre):].count("/") >= 2
+                    and p[len(pre):].split("/")[1] == "rollouts"})
+    return inner[0] if inner else None
 
 
 def resolve_submission(fields, res=None):
@@ -179,6 +235,9 @@ def resolve_submission(fields, res=None):
     sha = hf.resolve(ref)
     if res is not None:
         res.d["hf_sha"] = sha
+        links = hf.find_links(fields.get("Rollouts on Hugging Face", ""))
+        if len(links) > 1:
+            res.note(f"Only the first link is used: {links[0]}")
     if ref.path != name:
         raise NameMismatch(f"Your Task name is `{name}`, but the link points to the folder `{ref.path}` on Hugging Face. The two must be the same. "
                            f"Easiest fix: edit this issue and change the Task name to `{ref.path}`.")
@@ -186,18 +245,26 @@ def resolve_submission(fields, res=None):
 
 
 def _check_reviewers(res, fields):
-    names = form.reviewer_names(fields.get("Reviewer GitHub usernames", ""))
+    text = fields.get("Reviewer GitHub usernames", "")
+    names = form.reviewer_names(text)
     if not names:
         res.fail(REVIEWERS_CHECK, "Give at least one GitHub username in Reviewer GitHub usernames.")
     if len(names) > form.MAX_REVIEWERS:
         res.fail(REVIEWERS_CHECK, f"Reviewer GitHub usernames has {len(names)} names. Give at most {form.MAX_REVIEWERS}: the authors who agree to review.")
+    if form.looks_like_a_name(text):
+        res.note(f"If `{' '.join(text.split())[:100]}` is a person's name, write their GitHub username instead.")
+    words = [n for n in names if n.lower() in form.NOT_USERNAMES]
+    if words:
+        res.fail(REVIEWERS_CHECK, f"{', '.join('`' + n[:60] + '`' for n in words)} is not a GitHub username. "
+                                  "Write only GitHub usernames, separated by commas.")
     missing, unknown = github.check_reviewers(names)
     if missing:
         res.fail(REVIEWERS_CHECK, [f"These GitHub usernames do not exist: {', '.join('`' + n[:60] + '`' for n in missing)}. "
                                    "Check the spelling in Reviewer GitHub usernames (a person's username, not an organization, with or without @)."])
     if unknown:
         res.note("GitHub could not be reached, so these reviewer usernames were not checked: " + ", ".join(f"`{n}`" for n in unknown) + ".")
-    res.passed(REVIEWERS_CHECK)
+    shown = [f"{n} ({github.DISPLAY_NAMES[n.lower()]})" if github.DISPLAY_NAMES.get(n.lower()) else n for n in names if n not in unknown]
+    res.passed(REVIEWERS_CHECK, [f"Found on GitHub: {', '.join(shown)}."] if shown else [])
 
 
 def _check_model(res, fields):
@@ -217,7 +284,11 @@ def _check_upload(res, ref, name):
     if n is None:
         return
     try:
-        paths = hf.changed_paths(hf.pr_details(n))
+        details = hf.pr_details(n)
+        status = getattr(details, "status", None)
+        if status in ("closed", "merged"):
+            res.fail(UPLOAD_ONLY, f"This Hugging Face pull request is {status}. Upload again and paste the new link.")
+        paths = hf.changed_paths(details)
     except hf.DiffUnavailable as e:
         paths = set()
         res.note(f"The list of files that your Hugging Face pull request changes could not be read ({e}). A maintainer will check that it only changes `{name}/`.")
@@ -243,26 +314,55 @@ def _check_upload(res, ref, name):
     res.passed(UPLOAD_ONLY)
 
 
-def _check_steps(res, args):
-    body_path = Path(args.issue_body)
-    if body_path.stat().st_size > MAX_BODY_BYTES:
-        res.fail("Form is filled in", f"The issue is larger than {MAX_BODY_BYTES // 1000} KB. The form is text only: shorten it, and put data on Hugging Face.")
-    text = body_path.read_text(encoding="utf-8", errors="replace")
-    fields = form.parse(text)
+def _config_revision_problem(joined):
+    """verifier_config.json must name its revision as a full 40-character hash (argus-bench only warns). None if fine or if the file is unreadable
+    (check_submission reports that)."""
+    try:
+        cfg = json.loads((Path(joined) / "verifier_config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if isinstance(cfg, dict) and cfg.get("revision"):
+        return hf.revision_problem(str(cfg["revision"]), "The revision in verifier_config.json")
+    return None
+
+
+def _check_form(res, fields):
     problems = [f"Missing or empty: {m}. Edit the issue and fill in {m}." for m in form.missing(fields)]
     if not form.agreement_ok(fields.get(form.AGREEMENT, "")):
         problems.append("Both boxes under Agreement must be ticked. Edit the issue and tick them.")
     if problems:
         res.fail("Form is filled in", problems)
     res.passed("Form is filled in")
+
+
+def _check_name(res, fields):
     name = fields["Task name"].strip()
     why = form.name_problem(name)
     if why:
         res.fail("Task name is valid", why)
     res.d["task"] = name
     res.passed("Task name is valid")
-    _check_reviewers(res, fields)
-    _check_model(res, fields)
+
+
+def _check_steps(res, args):
+    body_path = Path(args.issue_body)
+    if body_path.stat().st_size > MAX_BODY_BYTES:
+        res.fail("Form is filled in", f"The issue is larger than {MAX_BODY_BYTES // 1000} KB. The form is text only: shorten it, and put data on Hugging Face.")
+    text = body_path.read_text(encoding="utf-8", errors="replace")
+    fields = form.parse(text)
+    # The checks that only need the form all run, so a submitter sees every problem at once. A field that is empty is reported once, by the first.
+    empty = set(form.missing(fields))
+    for needs, step in ((None, _check_form), ({"Task name"}, _check_name), ({"Reviewer GitHub usernames"}, _check_reviewers),
+                        ({"Model", "Model revision"}, _check_model)):
+        if needs and needs & empty:
+            continue
+        try:
+            step(res, fields)
+        except Stop:
+            pass
+    if res.has_failed():
+        raise Stop()
+    name = fields["Task name"].strip()
     try:
         _, ref, sha, files = resolve_submission(fields, res)
     except NameMismatch as e:
@@ -274,11 +374,18 @@ def _check_steps(res, args):
         res.note("Hugging Face was unreachable. This is a problem on our side, not in your submission.")
         res.fail("Hugging Face link works", str(e))
     on_hf = _rollout_names(files, ref.path)
+    if ref.revision == "main" and not files:
+        res.fail("Hugging Face link works", "Your link points to the dataset itself, not to your pull request, and the dataset has no folder "
+                 f"`{name}`. Open your pull request on Hugging Face and paste its link: {hf.EXAMPLE}")
     res.passed("Hugging Face link works", [f"Pinned to commit `{sha}`."])
     if not any(p.startswith(ref.path.rstrip("/") + "/rollouts/") for p, _ in files):
         why = name_mismatch(ref, sha, name)
         if why:
             res.fail(MATCH_NAME, why)
+        inner = _too_deep(files, ref.path)
+        if inner:
+            res.fail("Rollouts are on Hugging Face", f"Your rollouts are in `{ref.path}/{inner}/rollouts/`, one folder too deep. "
+                                                     f"Upload the inner folder `{inner}` (it should contain rollouts/ directly).")
         res.fail("Rollouts are on Hugging Face", f"Your folder `{ref.path}` on Hugging Face has no `rollouts/` folder with files in it (at commit `{sha}`). "
                                                  f"Put your rollouts in `{ref.path}/rollouts/`, upload again, and paste the new link in the issue.")
     res.passed(MATCH_NAME)
@@ -305,12 +412,11 @@ def _check_steps(res, args):
     if why:
         res.fail("labels.json is valid", why)
     res.passed("labels.json is valid")
-    ghost = [k for k in labels if k not in on_hf]
-    unlabeled = [f for f in on_hf if f not in labels]
-    if ghost or unlabeled:        # checked against the full listing, so it also applies when only a sample is downloaded
-        res.fail("labels.json matches the rollouts on Hugging Face",
-                 [f"labels.json lists `{k}` but there is no such file in `{ref.path}/rollouts/` on Hugging Face." for k in ghost[:20]]
-                 + [f"labels.json has no label for `rollouts/{f}`." for f in unlabeled[:20]])
+    lines, ignored = _label_problems(labels, on_hf, files, ref.path)       # checked against the full listing, so it also applies to a sample
+    if lines:
+        res.fail("labels.json matches the rollouts on Hugging Face", ignored + lines)
+    for line in ignored:
+        res.note(line)
     res.passed("labels.json matches the rollouts on Hugging Face")
     joined = Path(args.work) / "joined"
     try:
@@ -331,9 +437,13 @@ def _check_steps(res, args):
     except Exception as e:            # whatever the submitter's files do to the checker is a problem with the files
         res.fail("Submission is complete and well-formed", [f"The files could not be read: {type(e).__name__}: {str(e)[:300]}. "
                                                            "Check that every file in the submission is well-formed."])
+    warnings = [w for w in warnings if not w.startswith("verifier_config.json: revision should be")]
     for w in warnings:
         res.note(w)
     res.d["verifier_uses_llm"] = bool(info.get("verifier_uses_llm"))
+    why = _config_revision_problem(joined)
+    if why:
+        problems = list(problems) + [why]
     if problems:
         res.fail("Submission is complete and well-formed", [f"{p}" for p in problems])
     res.passed("Submission is complete and well-formed")

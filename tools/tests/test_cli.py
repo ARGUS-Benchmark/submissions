@@ -56,16 +56,17 @@ def test_check_happy_path(tmp_path, fake_hf):
 def test_check_stops_at_form_gate_and_does_not_touch_hf(tmp_path, fake_hf):
     rep, md, _ = run_check(tmp_path, Setting="_No response_", Authors="")
     f = failed(rep)
-    assert rep["ok"] is False and rep["verifier_should_run"] is False and len(rep["checks"]) == 1 and f[0]["name"] == "Form is filled in"
+    assert rep["ok"] is False and rep["verifier_should_run"] is False and len(f) == 1 and f[0]["name"] == "Form is filled in"
     assert "Missing or empty: Authors. Edit the issue and fill in Authors." in f[0]["details"]
     assert "Missing or empty: Setting. Edit the issue and fill in Setting." in f[0]["details"]
-    assert "FAILED" in md and fake_hf.calls == [] and rep["task"] == "?"
+    assert "FAILED" in md and rep["task"] == "fixture_task" and rep["hf_sha"] is None
+    assert all(c[0] == "model_info" for c in fake_hf.calls)                  # the other form checks ran; the dataset was not touched
 
 
 def test_check_agreement_must_be_ticked(tmp_path, fake_hf):
     rep, _, _ = run_check(tmp_path, Agreement="- [X] I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license.\n"
                                               "- [ ] Model outputs were generated entirely by the model (no prefilling or manual edits).")
-    assert rep["ok"] is False and failed(rep)[0]["name"] == "Form is filled in" and "Agreement" in details(rep) and fake_hf.calls == []
+    assert rep["ok"] is False and failed(rep)[0]["name"] == "Form is filled in" and "Agreement" in details(rep) and rep["hf_sha"] is None
 
 
 def test_check_huge_body_fails_first(tmp_path, fake_hf):
@@ -78,7 +79,7 @@ def test_check_bad_task_name(tmp_path, fake_hf, name):
     rep, md, _ = run_check(tmp_path, Task_name=name)
     f = failed(rep)
     assert rep["ok"] is False and f[0]["name"] == "Task name is valid" and "letters, digits" in details(rep)
-    assert rep["task"] == "?" and fake_hf.calls == []          # an invalid name is never used
+    assert rep["task"] == "?" and not any(c[0] in ("dataset_info", "list") for c in fake_hf.calls)          # an invalid name is never used
 
 
 def test_check_task_name_is_recorded(tmp_path, fake_hf):

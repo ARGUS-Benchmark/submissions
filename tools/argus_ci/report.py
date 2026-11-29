@@ -80,8 +80,8 @@ def _lines(items, cap, bullet="- "):
 
 def render(result):
     task = result.get("task")
-    name = f" {san(task, 100)}" if task and task != "?" else ""
-    head = [MARKER, f"## ARGUS submission check:{name} - {'PASSED' if result['ok'] else 'FAILED'}", ""]
+    name = f": {san(task, 100)}" if task and task != "?" else ""
+    head = [MARKER, f"## ARGUS submission check{name} - {'PASSED' if result['ok'] else 'FAILED'}", ""]
     if result.get("hf_sha"):
         head += [f"Hugging Face data checked at commit `{san(result['hf_sha'], 64)}`.", ""]
     mid = []

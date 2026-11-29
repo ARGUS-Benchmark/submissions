@@ -133,7 +133,7 @@ def test_reviewers_unknown_names_are_listed(tmp_path, fake_hf):
     assert names(rep) == ["Reviewer usernames exist on GitHub"]
     d = details(rep)
     assert "`ghost-1`" in d and "`ghost-2`" in d and "`test-author`" not in d
-    assert fake_hf.calls == []                                                           # form-level check, before Hugging Face
+    assert not any(c[0] in ("dataset_info", "list") for c in fake_hf.calls)               # form-level check, before the dataset
 
 
 def test_reviewer_with_bad_shape_is_not_sent_to_github(tmp_path, fake_hf, fake_github):

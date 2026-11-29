@@ -21,11 +21,12 @@ def test_bad_labels_are_a_clear_failure_not_a_crash(tmp_path, fake_hf, text):
     assert rep["verifier_should_run"] is False
 
 
-def test_labels_with_bom_get_a_clear_message(tmp_path, fake_hf):
+def test_labels_with_bom_are_accepted(tmp_path, fake_hf):
     p = hf_file(fake_hf, "labels.json")
     p.write_text("﻿" + p.read_text(), encoding="utf-8")
     rep, _, _ = run_check(tmp_path)
-    assert rep["ok"] is False and failed(rep)[0]["name"] == "labels.json is valid"
+    assert rep["ok"] is True, rep["checks"]
+    assert not (rep["joined_dir"] and open(rep["joined_dir"] + "/labels.json", "rb").read().startswith(b"\xef\xbb\xbf"))   # argus-bench gets it without
 
 
 def test_ghost_label_keys_fail_even_when_sampled(tmp_path, fake_hf):

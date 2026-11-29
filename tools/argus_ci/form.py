@@ -60,29 +60,31 @@ def _key(title):
 
 def parse(text):
     """heading -> body. HTML comments are removed first, so template placeholders count as empty.
-    GitHub's `_No response_` (an empty optional field) counts as empty too."""
-    text = _strip_comments(text.replace("\r\n", "\n").replace("\r", "\n"))
-    out, cur, buf, fence = {}, None, [], False
+    GitHub's `_No response_` (an empty optional field) counts as empty too.
 
-    def close():
-        if cur is not None:
-            body = "\n".join(buf).strip()
-            if body == "_No response_":
-                body = ""
-            if not out.get(cur):
-                out[cur] = body
-
-    for line in text.split("\n"):
+    GitHub always renders the fields in the order of the form, so the fields' own headings are found by walking the fields from last to first:
+    each one is the LAST matching heading line before the heading chosen for the field after it. A heading the submitter typed
+    inside an answer (`### Notes`, `## Verification`) is then just part of that answer. Headings inside fenced code never count."""
+    lines = _strip_comments(text.replace("\r\n", "\n").replace("\r", "\n")).split("\n")
+    where, fence = {}, False                     # field -> line numbers of its candidate headings
+    for i, line in enumerate(lines):
         if _FENCE.match(line):
             fence = not fence
         m = None if fence else _heading(line)
-        # Only the form's own headings start a field: a heading the submitter types inside an answer stays part of that answer.
         if m and m[0] >= 2 and _key(m[1]).lower() in _CANON:
-            close()
-            cur, buf = _key(m[1]), []
-        elif cur is not None:
-            buf.append(line)
-    close()
+            where.setdefault(_key(m[1]), []).append(i)
+    chosen, limit = [], len(lines)
+    for field in reversed(FIELDS + [AGREEMENT]):
+        before = [i for i in where.get(field, []) if i < limit]
+        if before:
+            limit = before[-1]
+            chosen.append((limit, field))
+    chosen.sort()
+    out = {}
+    for n, (i, field) in enumerate(chosen):
+        end = chosen[n + 1][0] if n + 1 < len(chosen) else len(lines)
+        body = "\n".join(lines[i + 1:end]).strip()
+        out[field] = "" if body == "_No response_" else body
     return out
 
 
@@ -110,6 +112,16 @@ def name_problem(name):
 
 _GH_USER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 MAX_REVIEWERS = 10
+
+
+NOT_USERNAMES = {"and", "or", "&", "with", "the", "a", "an", "of", "for", "to", "from", "plus", "also", "by", "me", "my", "i", "we", "us", "our", "all",
+                 "both", "none", "same", "above", "authors", "author", "reviewer", "reviewers", "myself", "yes", "no"}
+_PERSON = re.compile(r"[A-Z][a-z]+\.?(?: [A-Z][a-z]+\.?){1,2}")
+
+
+def looks_like_a_name(text):
+    """True if the field is just two or three capitalized words (a person's name, like `Yoav Gur`), with no commas and no @."""
+    return bool(_PERSON.fullmatch(" ".join((text or "").split())))
 
 
 def reviewer_names(text):

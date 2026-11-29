@@ -33,6 +33,7 @@ Once you have your rollouts, everything can be done in a browser. You do not nee
      ```
      hf upload argus-benchmark/submissions ./<task_name> <task_name> --repo-type dataset --create-pr
      ```
+     This creates a draft pull request on Hugging Face. That is fine: CI and the maintainers accept a draft.
 4. **Open a GitHub issue.** Use the form "ARGUS task submission": https://github.com/ARGUS-Benchmark/submissions/issues/new?template=submission.yml
    Fill in every field and paste the Hugging Face link into "Rollouts on Hugging Face". The "Task name" must be the same as the folder name on Hugging Face.
    Give the model as two fields: "Model" (its Hugging Face id, for example `Qwen/Qwen3-8B`) and "Model revision" (the full 40-character commit hash from the model's page).
@@ -53,7 +54,7 @@ CI runs when you open or edit the issue. It has no secrets and does not run your
   CI reads the data at the exact commit the link points to, and shows that commit in its comment.
 - Your Hugging Face upload only adds your folder: it changes nothing outside `<task_name>/`, and no accepted task already has that name.
 - `labels.json`, `verifier.py` and `verifier-requirements.txt` are in your folder on Hugging Face. `labels.json` is a non-empty object that maps file names to `true` or `false`.
-- Every rollout parses. `labels.json` lists every rollout file and nothing else, and has both labels.
+- Every rollout parses. `labels.json` lists every rollout file and nothing else. If all labels are the same, CI adds a note (it is not a failure).
 - `verifier.py` defines `verify` with the right arguments.
 - If the verifier does not call an LLM: CI installs your requirements and runs it on every rollout, each in its own process with a time limit,
   in a separate job that does not see `labels.json`. Then it compares the verdicts with your labels. Any mismatch or error fails the check and lists the files.
@@ -76,7 +77,7 @@ You answer in the pull request. To change your task, edit your issue (and upload
 
 The organizers make the final decision, and they only act on GitHub:
 
-- **Accept:** they merge the bot's pull request. A workflow then checks your Hugging Face pull request (it is still open, it is still the commit that was reviewed, and it only changes your folder) and merges it. Your issue closes, and the data is on the main branch of the Hugging Face dataset.
+- **Accept:** they merge the bot's pull request. A workflow then checks your Hugging Face pull request (it is still open or a draft, it is still the commit that was reviewed, and it only changes your folder) and merges it. Your issue closes, and the data is on the main branch of the Hugging Face dataset.
 - **Reject:** they close the bot's pull request. The workflow closes your Hugging Face pull request and comments on your issue.
 
 If the Hugging Face pull request changed after it was checked, the workflow does not merge it. It comments on the issue, and you may be asked to edit the issue so that it is checked again.

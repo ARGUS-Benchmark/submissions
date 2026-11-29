@@ -83,4 +83,4 @@ def test_title_without_task_name():
     r = _result()
     r["task"] = "?"
     r["ok"] = False
-    assert "## ARGUS submission check: - FAILED" in report.render(r)
+    assert "## ARGUS submission check - FAILED" in report.render(r)

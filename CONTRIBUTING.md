@@ -78,7 +78,7 @@ Merge the bot's pull request `task/<task_name>`. That is all. Before you merge, 
 
 When the merge is done, the workflow `decide` runs (Actions > decide). It takes the pinned commit from `tasks/<task_name>/README.md` on `main` and the Hugging Face pull request from the link in the issue, and checks on Hugging Face that
 
-- the pull request is still open,
+- the pull request is still open (a draft is opened first, then merged),
 - its head is still the pinned commit (the one CI checked and the reviewers saw),
 - it has no merge conflicts, and
 - it only changes files under `<task_name>/` (additions, deletions and renames are all looked at).
@@ -97,6 +97,8 @@ The GitHub pull request is already merged at that point. Read the comment, then 
 - The issue could not be found: the README on `main` (or the `Closes #N` line of the pull request) is wrong. Merge the Hugging Face pull request by hand.
 
 To merge by hand, open the Hugging Face pull request and click Merge. Do it only after looking at the files it changes.
+
+`decide` only acts on the Hugging Face pull request that the issue links. Older Hugging Face pull requests from earlier uploads of the same task are left open: close them by hand if you see them.
 
 ## Reject
 

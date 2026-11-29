@@ -79,7 +79,7 @@ def accept(name, hf_pr, pin_sha, repo, pr):
     if not getattr(details, "is_pull_request", True):
         raise Problem(f"Hugging Face discussion #{hf_pr} is not a pull request.")
     status = getattr(details, "status", None)
-    if status != "open":
+    if status not in ("open", "draft"):          # an upload with --create-pr (or from Python) starts as a draft: that is fine
         raise Problem(f"The Hugging Face pull request #{hf_pr} is already {status}, so it was not merged here. "
                       f"Look at {HF_BASE}/discussions/{hf_pr}: if its files are already on main, there is nothing to do; otherwise ask the submitter to upload again.")
     if getattr(details, "conflicting_files", None):
@@ -103,6 +103,8 @@ def accept(name, hf_pr, pin_sha, repo, pr):
                       + ", ".join(_code(p) for p in bad[:10]) + (f" and {len(bad) - 10} more" if len(bad) > 10 else "")
                       + ". It was not merged. Ask the submitter to upload again with only the task folder.")
     try:
+        if status == "draft":
+            hf.HfApi().change_discussion_status(HF_REPO, hf_pr, "open", repo_type="dataset")
         hf.HfApi().merge_pull_request(HF_REPO, hf_pr, repo_type="dataset", comment=f"Accepted: {gh_link}")
     except Exception as e:
         raise Problem(f"Merging the Hugging Face pull request #{hf_pr} failed ({type(e).__name__}: {report.san(str(e), 200)}). "
@@ -112,7 +114,7 @@ def accept(name, hf_pr, pin_sha, repo, pr):
 
 
 def reject(name, hf_pr, repo, pr):
-    """Close the Hugging Face pull request if it is open. -> comment text. Raises Problem if it could not be closed."""
+    """Close the Hugging Face pull request if it is open or a draft. -> comment text. Raises Problem if it could not be closed."""
     gh_link, _ = _links(repo, pr, name)
     base = f"The review pull request {gh_link} was closed without merging, so the task was not accepted."
     if hf_pr is None:
@@ -120,7 +122,7 @@ def reject(name, hf_pr, repo, pr):
     try:
         details = hf.pr_details(hf_pr)
         status = getattr(details, "status", None)
-        if status == "open":
+        if status in ("open", "draft"):
             hf.HfApi().change_discussion_status(HF_REPO, hf_pr, "closed", repo_type="dataset", comment=f"Not accepted: {gh_link}")
             done = f"The Hugging Face upload {HF_BASE}/discussions/{hf_pr} was closed."
         else:

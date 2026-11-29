@@ -120,15 +120,24 @@ jobs:
       - name: Install the verifier
         id: install
         run: |
+          set -o pipefail
           python -m venv "$RUNNER_TEMP/vv"
           "$RUNNER_TEMP/vv/bin/pip" install argus-bench "argus-ci @ git+https://github.com/ARGUS-Benchmark/submissions@main#subdirectory=tools"
-          "$RUNNER_TEMP/vv/bin/pip" install -r verify-input/verifier-requirements.txt
+          "$RUNNER_TEMP/vv/bin/pip" install -r verify-input/verifier-requirements.txt 2>&1 | tee "$RUNNER_TEMP/pip.log"
 
       - name: Record a failed install
         if: failure() && steps.install.outcome == 'failure'
         run: |
           mkdir -p out
-          printf '{"install_failed": true}\n' > out/verdicts.json
+          python - "$RUNNER_TEMP/pip.log" <<'PY'
+          import json, sys
+          try:
+              tail = "\n".join(open(sys.argv[1], errors="replace").read()[-20000:].splitlines()[-15:])
+          except OSError:
+              tail = ""
+          with open("out/verdicts.json", "w") as f:
+              f.write(json.dumps({"install_failed": True, "install_error": tail}))
+          PY
 
       - name: Run the verifier on every rollout
         run: |
@@ -149,7 +158,7 @@ jobs:
 
   report:
     needs: [check, verify]
-    if: always() && needs.check.result != 'skipped'
+    if: ${{ !cancelled() && needs.check.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

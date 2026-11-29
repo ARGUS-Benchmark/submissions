@@ -69,6 +69,8 @@ class FakeHf:
 
             def merge_pull_request(self, repo_id, discussion_num, *, comment=None, repo_type=None, **kw):
                 fake.calls.append(("merge_pull_request", discussion_num))
+                if fake.prs[discussion_num]["status"] != "open":            # like Hugging Face: a draft has to be opened first
+                    raise RuntimeError(f"cannot merge a pull request that is {fake.prs[discussion_num]['status']}")
                 if fake.merge_error:
                     raise fake.merge_error
                 fake.prs[discussion_num]["status"] = "merged"
@@ -168,11 +170,15 @@ def write_body(tmp_path, **over):
 class FakeGithub:
     def __init__(self):
         self.users = {"test-author", "other-reviewer"}
+        self.names = {"test-author": "Test Author"}                # profile display names
         self.down = False
         self.calls = []
 
     def user_exists(self, name, token=None):
         self.calls.append(name)
+        if name in self.users and name in self.names:
+            from argus_ci import github
+            github.DISPLAY_NAMES[name.lower()] = self.names[name]
         return None if self.down else name in self.users
 
 
@@ -182,4 +188,5 @@ def fake_github(monkeypatch):
     from argus_ci import github
     fake = FakeGithub()
     monkeypatch.setattr(github, "user_exists", fake.user_exists)
+    monkeypatch.setattr(github, "DISPLAY_NAMES", {})
     return fake

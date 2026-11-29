@@ -7,6 +7,9 @@ import urllib.request
 from . import form
 
 
+DISPLAY_NAMES = {}      # lower-case username -> the name on the profile, filled by user_exists
+
+
 def user_exists(name, token=None):
     """True if `name` is a GitHub user, False if it is not (or is an organization), None if GitHub could not be asked (network, rate limit)."""
     if not form.valid_username(name):
@@ -23,7 +26,11 @@ def user_exists(name, token=None):
         return False if e.code == 404 else None
     except Exception:                                  # network, timeout, bad JSON
         return None
-    return isinstance(data, dict) and data.get("type") == "User"
+    if isinstance(data, dict) and data.get("type") == "User":
+        if isinstance(data.get("name"), str) and data["name"].strip():
+            DISPLAY_NAMES[name.lower()] = " ".join(data["name"].split())[:80]
+        return True
+    return False
 
 
 def check_reviewers(names, exists=None):
