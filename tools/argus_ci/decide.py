@@ -35,7 +35,8 @@ def read_pin(readme):
 def find_issue(pr_body, readme=None):
     """The issue number. Merged case: from the README on main (and it must agree with `Closes #N` in the pull request, if that is there).
     Closed case (readme None): from `Closes #N` in the pull request body. Raises Problem."""
-    closes = {int(n) for n in CLOSES.findall(pr_body or "")}
+    found = CLOSES.findall(pr_body or "")
+    closes = {int(found[-1])} if found else set()      # the bot writes its own line last; the form text above it may contain anything
     if readme is not None:
         pin = read_pin(readme)
         if not pin:
@@ -44,8 +45,8 @@ def find_issue(pr_body, readme=None):
             raise Problem(f"The README says the task was submitted in issue #{pin[0]}, but the pull request says it closes "
                           + ", ".join(f"#{n}" for n in sorted(closes)) + ".")
         return pin[0]
-    if len(closes) != 1:
-        raise Problem("The pull request body has no single line `Closes #N`, so the issue could not be found.")
+    if not closes:
+        raise Problem("The pull request body has no line `Closes #N`, so the issue could not be found.")
     return closes.pop()
 
 

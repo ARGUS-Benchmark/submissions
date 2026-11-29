@@ -97,13 +97,18 @@ jobs:
           git push --force origin "task/$name"
           head=$(git rev-parse HEAD)
           open=$(gh pr list --repo "$REPO" --head "task/$name" --state open --json number --jq '.[0].number // empty')
+          # The description shows the whole form (the same text as tasks/<name>/README.md), so reviewers read it first.
+          {
+            printf '%s\n\n' "Task \`$name\`, submitted in #$N. Data: https://huggingface.co/datasets/argus-benchmark/submissions/tree/$sha/$name"
+            printf '%s\n\n' "Reviewers: comment here, or on the lines of the files in this pull request. The submitter updates it by editing issue #$N (do not push to this branch: it is rewritten from the issue)."
+            printf '%s\n\n' "---"
+            tail -n +4 "tasks/$name/README.md" | head -c 60000
+            printf '\n\n%s\n' "Closes #$N"
+          } > "$RUNNER_TEMP/pr_body.md"
           if [ -z "$open" ]; then
-            body=$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
-              "Task \`$name\`, submitted in #$N. Data: https://huggingface.co/datasets/argus-benchmark/submissions/tree/$sha/$name" \
-              "Reviewers: comment on the files in this pull request." \
-              "The submitter updates it by editing issue #$N. Do not push to this branch: it is rewritten from the issue." \
-              "Closes #$N")
-            gh pr create --repo "$REPO" --base main --head "task/$name" --title "Task: $name" --body "$body"
+            gh pr create --repo "$REPO" --base main --head "task/$name" --title "Task: $name" --body-file "$RUNNER_TEMP/pr_body.md"
+          else
+            gh pr edit "$open" --repo "$REPO" --body-file "$RUNNER_TEMP/pr_body.md"
           fi
           passed=$(gh issue view "$N" --repo "$REPO" --json labels --jq '[.labels[].name] | index("checks passed") != null')
           if [ "$passed" = "true" ]; then

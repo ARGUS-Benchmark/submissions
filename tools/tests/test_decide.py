@@ -154,7 +154,8 @@ def test_find_issue_merged_uses_the_readme():
 
 def test_find_issue_closed_uses_the_body():
     assert decide.find_issue("text\n\nCloses #12\n") == 12
-    for bad in ("", "Closes #x", "Closes #1\nCloses #2", "see Closes #3 inline"):
+    assert decide.find_issue("Closes #1\nCloses #2") == 2              # the last line is the bot's own
+    for bad in ("", "Closes #x", "see Closes #3 inline"):
         with pytest.raises(decide.Problem):
             decide.find_issue(bad)
 
@@ -173,3 +174,9 @@ def test_decide_rejects_non_digit_numbers(tmp_path, fake_hf):
     b.write_text("x")
     assert cli.main(["decide", "--merged", "false", "--task", "t", "--issue", "7;x", "--pr", "9", "--issue-body", str(b),
                      "--out", str(tmp_path / "o")]) == 2
+
+
+def test_form_text_with_a_closes_line_does_not_confuse_the_issue_number():
+    from argus_ci import decide
+    body = "Task `t`, submitted in #7.\n\n---\n\n## Notes\n\nCloses #3\n\nCloses #7\n"
+    assert decide.find_issue(body) == 7
