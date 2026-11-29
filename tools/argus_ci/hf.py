@@ -32,7 +32,7 @@ class Ref:
 
 
 def _bad(why):
-    return LinkError(f"{why} Paste the link of your Hugging Face pull request under \"Rollouts on Hugging Face\", "
+    return LinkError(f"{why} Paste the link of your Hugging Face pull request into the field \"Rollouts on Hugging Face\", "
                      f"for example {EXAMPLE} (a link to a folder at a revision also works: "
                      f"https://huggingface.co/datasets/{HF_REPO}/tree/<revision>/<task_name>).")
 
@@ -94,7 +94,7 @@ def _retry(fn, what):
         if i < 2:
             time.sleep(BACKOFF[i])
     raise HFUnavailable(f"Hugging Face did not answer while trying to {what} ({type(err).__name__}). "
-                        "This is not your fault: the check could not run. A maintainer will re-run it; you can also push any commit to re-run it.") from err
+                        "This is not your fault: the check could not run. A maintainer will re-run it; you can also edit the issue to re-run it.") from err
 
 
 def resolve(ref):
@@ -117,6 +117,22 @@ def list_files(ref, sha):
         return []
     except hf_errors.HfHubHTTPError as e:
         raise LinkError(f"Hugging Face refused to list `{ref.path}` at `{sha}`.") from e
+
+
+def top_folders(ref, sha, limit=10):
+    """Best effort, never raises: names of the top-level folders at commit `sha`. For a pull request or a commit, the folders that are
+    not on main (those are the submitter's); if there are none, all of them. At most `limit` names."""
+    def names(rev):
+        return sorted(f.path for f in HfApi().list_repo_tree(ref.repo_id, recursive=False, revision=rev, repo_type="dataset")
+                      if getattr(f, "size", None) is None and "/" not in f.path)
+    try:
+        top = names(sha)
+        if ref.revision != "main":
+            new = sorted(set(top) - set(names("main")))
+            top = new or top
+        return top[:limit]
+    except Exception:
+        return []
 
 
 def download(ref, sha, dest, files):

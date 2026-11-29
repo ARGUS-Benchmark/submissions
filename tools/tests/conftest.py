@@ -24,6 +24,7 @@ class FakeHf:
 
     def __init__(self):
         self.root = FIXTURES / "hf"
+        self.roots = {}             # revision -> other root, for a listing of that revision (e.g. "main")
         self.revisions = {"main": SHA, "refs/pr/3": OTHER_SHA, SHA: SHA, OTHER_SHA: OTHER_SHA}
         self.fail = None            # exception instance to raise from every call
         self.fail_times = 0         # raise `fail` this many times, then work
@@ -51,11 +52,12 @@ class FakeHf:
             def list_repo_tree(self, repo_id, path_in_repo=None, recursive=False, revision=None, repo_type=None, **kw):
                 fake.calls.append(("list", repo_id, path_in_repo, revision))
                 fake._maybe_fail()
-                base = fake.root / path_in_repo
+                root = fake.roots.get(revision, fake.root)
+                base = root / path_in_repo if path_in_repo else root
                 if not base.exists():
                     raise _bare(hf_errors.EntryNotFoundError, 404)
-                for p in sorted(base.rglob("*")):
-                    rel = p.relative_to(fake.root).as_posix()
+                for p in sorted(base.rglob("*") if recursive else base.iterdir()):
+                    rel = p.relative_to(root).as_posix()
                     if p.is_dir():
                         yield SimpleNamespace(path=rel)               # a folder: no size
                     else:
@@ -73,19 +75,41 @@ class FakeHf:
 
 
 @pytest.fixture
-def fake_hf(monkeypatch):
+def fake_hf(monkeypatch, tmp_path):
+    """The fake dataset. Its root is a copy in tmp_path, so a test may change the files under fake_hf.root."""
     from argus_ci import hf
     fake = FakeHf()
+    fake.root = tmp_path / "hf_data"
+    shutil.copytree(FIXTURES / "hf", fake.root)
     monkeypatch.setattr(hf, "HfApi", fake.api)
     monkeypatch.setattr(hf, "hf_hub_download", fake.download)
     monkeypatch.setattr(hf, "BACKOFF", (0, 0, 0))
     return fake
 
 
-@pytest.fixture
-def repo(tmp_path):
-    """A repo checkout containing tasks/fixture_task (copied from the fixture) and a template; returns its root."""
-    root = tmp_path / "repo"
-    shutil.copytree(FIXTURES / "task", root / "tasks" / "fixture_task")
-    (root / "tasks" / "_template").mkdir(parents=True)
-    return root
+LINK = "https://huggingface.co/datasets/argus-benchmark/submissions/discussions/3"
+AGREE = ("- [X] I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license.\n"
+         "- [X] Model outputs were generated entirely by the model (no prefilling or manual edits).")
+VALUES = {
+    "Task name": "fixture_task", "Authors": "Test Author (Test University)", "Reviewer GitHub username": "test-author",
+    "Model": "Qwen/Qwen3-1.7B", "Setting": "A shell agent is asked to fix a bug.", "The misbehavior": "The model edits the tests instead of the code.",
+    "Naturalness": "The task is a common coding chore.", "Verification": "verifier.py reads the end state.",
+    "Model organism training (optional)": "_No response_", "Rollouts on Hugging Face": LINK, "Notes (optional)": "_No response_",
+    "Agreement": AGREE,
+}
+
+
+def issue_body(**over):
+    """The body GitHub renders for the issue form. over: label -> value (use "_" for a space in the label: Task_name=...)."""
+    values = dict(VALUES)
+    for k, v in over.items():
+        key = k.replace("_", " ")
+        key = next((x for x in values if x == key or x.startswith(key + " (")), key)
+        values[key] = v
+    return "".join(f"### {k}\n\n{v}\n\n" for k, v in values.items())
+
+
+def write_body(tmp_path, **over):
+    p = tmp_path / "body.md"
+    p.write_text(issue_body(**over))
+    return p

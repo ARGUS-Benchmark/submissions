@@ -1,12 +1,21 @@
-"""Parse the submission form (the README of a task)."""
-import re
+"""Parse the submission form: the body of a GitHub issue made with the issue form (.github/ISSUE_TEMPLATE/submission.yml).
 
-from . import CANARY
+GitHub renders each field as `### <label>`, a blank line and the value (`_No response_` for an empty optional field).
+Checkboxes are `- [X] text` or `- [ ] text`."""
+import re
 
 OPTIONAL = ["Model organism training", "Notes"]
 REQUIRED = ["Task name", "Authors", "Reviewer GitHub username", "Model", "Setting", "The misbehavior",
             "Naturalness", "Verification", "Rollouts on Hugging Face"]
-_CANON = {n.lower(): n for n in REQUIRED + OPTIONAL}
+AGREEMENT = "Agreement"
+AGREE_LICENSE = "I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license."
+AGREE_MODEL = "Model outputs were generated entirely by the model (no prefilling or manual edits)."
+FIELDS = ["Task name", "Authors", "Reviewer GitHub username", "Model", "Setting", "The misbehavior", "Naturalness",
+          "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes"]      # the order of the issue form
+_CANON = {n.lower(): n for n in REQUIRED + OPTIONAL + [AGREEMENT]}
+NAME_RULE = ("A task name may use letters, digits, `_`, `-` and `.`, must start with a letter or digit, must not contain `..`, "
+             "must not end with `.` or `.lock`, and can be at most 100 characters long.")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 _FENCE = re.compile(r"^[ \t]{0,3}(```|~~~)")
 
 
@@ -50,13 +59,16 @@ def _key(title):
 
 
 def parse(text):
-    """heading -> body. HTML comments are removed first, so template placeholders count as empty."""
+    """heading -> body. HTML comments are removed first, so template placeholders count as empty.
+    GitHub's `_No response_` (an empty optional field) counts as empty too."""
     text = _strip_comments(text.replace("\r\n", "\n").replace("\r", "\n"))
     out, cur, buf, fence = {}, None, [], False
 
     def close():
         if cur is not None:
             body = "\n".join(buf).strip()
+            if body == "_No response_":
+                body = ""
             if not out.get(cur):
                 out[cur] = body
 
@@ -81,6 +93,18 @@ def missing(fields):
     return [r for r in REQUIRED if not have.get(r.lower(), "").strip()]
 
 
-def has_canary(text):
-    squash = lambda s: re.sub(r"\s+", " ", s)
-    return squash(CANARY) in squash(text)
+def agreement_ok(text):
+    """True if both Agreement checkboxes are ticked (`[x]` or `[X]`)."""
+    ticked = set()
+    for line in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        m = re.match(r"^\s*[-*]\s*\[([ xX])\]\s*(.*?)\s*$", line)
+        if m and m.group(1) in "xX":
+            ticked.add(" ".join(m.group(2).split()))
+    return all(" ".join(t.split()) in ticked for t in (AGREE_LICENSE, AGREE_MODEL))
+
+
+def name_problem(name):
+    """None if `name` is an acceptable task name, else a sentence that says what is wrong."""
+    if (not _NAME.fullmatch(name or "") or ".." in name or name.endswith(".") or name.endswith(".lock")):
+        return f"`{(name or '')[:100]}` is not a valid task name. {NAME_RULE}"
+    return None

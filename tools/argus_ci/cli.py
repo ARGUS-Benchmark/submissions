@@ -1,7 +1,7 @@
-"""Command line: `python -m argus_ci check | run-verifier | verify-one | finalize | fetch`.
+"""Command line: `python -m argus_ci check | run-verifier | verify-one | finalize | review-files | fetch`.
 
-check runs in the PR's workflow and never runs submitter code. run-verifier runs it, in a separate job whose output is untrusted.
-finalize runs in the base repo's workflow_run workflow and is the only thing that writes the public comment."""
+check reads a GitHub issue body and the Hugging Face folder it points to, and never runs submitter code. run-verifier runs it, in a separate job
+whose output is untrusted. finalize is the only thing that writes the public comment. review-files prepares the files of the review pull request."""
 import argparse
 import json
 import random
@@ -10,11 +10,11 @@ import sys
 from pathlib import Path
 
 from . import HF_REPO, form, hf, report
-from .scope import ScopeError, task_dir
 
 REQUIRED_FILES = ("labels.json", "verifier.py", "verifier-requirements.txt")
 LLM_NOTE = "The verifier calls an LLM, so it was not run here. A maintainer will run it."
-MAX_README_BYTES = 200_000
+MAX_BODY_BYTES = 200_000
+MAX_LABELS_BYTES = 50_000_000
 MAX_FILES = 2000
 
 
@@ -54,27 +54,6 @@ def _write(res, out_dir):
         shutil.copytree(joined, vi, ignore=lambda d, names: ["labels.json"] if Path(d) == joined else [])
 
 
-def _copy_task_files(src, dest, res=None):
-    """Copy the GitHub half into dest. Symlinks are never followed; rollouts/ and artifacts/ belong on Hugging Face."""
-    skipped = False
-    for p in sorted(Path(src).rglob("*")):
-        rel = p.relative_to(src)
-        if p.is_symlink() or not p.is_file():
-            continue
-        if rel.parts[0] in ("rollouts", "artifacts"):
-            skipped = True
-            continue
-        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(p, dest / rel)
-    if skipped and res is not None:
-        res.note("The PR contains files in rollouts/ or artifacts/. They were ignored: rollouts and artifacts must be uploaded to Hugging Face, not GitHub.")
-
-
-def _readme_link(readme_text, name):
-    fields = form.parse(readme_text)
-    return hf.parse_link(fields.get("Rollouts on Hugging Face", ""), name)
-
-
 def _rollout_names(files, path):
     """File names directly inside <path>/rollouts/ that argus-bench would treat as rollouts."""
     pre = path.rstrip("/") + "/rollouts/"
@@ -105,13 +84,20 @@ def _download(ref, sha, files, dest, max_bytes, max_files=MAX_FILES):
     return sampled, [p.rsplit("/", 1)[-1] for p, _ in roll]
 
 
-def _join(repo_root, tdir, ref, sha, files, dest, max_bytes, res=None, max_files=MAX_FILES):
+def _code_files(files, path):
+    """Files directly inside <path>/ (code, labels, config): not rollouts/ or artifacts/ and not in a subfolder."""
+    pre = path.rstrip("/") + "/"
+    return sorted(p for p, _ in files if p.startswith(pre) and "/" not in p[len(pre):])
+
+
+def _join(ref, sha, files, dest, max_bytes, max_files=MAX_FILES):
+    """Build the whole submission folder from Hugging Face. The files next to rollouts/ are always downloaded."""
     dest = Path(dest)
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
+    hf.download(ref, sha, dest, _code_files(files, ref.path))
     sampled, kept = _download(ref, sha, files, dest, max_bytes, max_files)
-    _copy_task_files(Path(repo_root) / tdir, dest, res)
     if sampled:
         lp = dest / "labels.json"
         try:
@@ -143,17 +129,6 @@ def _rows(joined, sha, path):
     return rows
 
 
-def _read_changed(path):
-    """The changed-file list: NUL separated (git diff -z) or, for hand-made files, one path per line."""
-    raw = Path(path).read_bytes().decode("utf-8", errors="replace")
-    return [p for p in raw.split("\0") if p] if "\0" in raw else raw.splitlines()
-
-
-def _no_symlink(res, check, path, shown):
-    if path.is_symlink():
-        res.fail(check, f"{shown} is a symbolic link; upload the file itself.")
-
-
 def _load_labels(path):
     """labels.json as a non-empty dict of str -> bool, or (None, message)."""
     try:
@@ -169,55 +144,52 @@ def _load_labels(path):
     return labels, None
 
 
-def _check_steps(res, args):
-    repo = Path(args.repo_root)
-    changed = _read_changed(args.changed_files)
-    try:
-        tdir = task_dir(changed)
-    except ScopeError as e:
-        res.fail("PR changes exactly one task folder", str(e))
-    res.d["task"] = name = tdir.split("/", 1)[1]
-    res.passed("PR changes exactly one task folder")
-    tpath = repo / tdir
-    readme = tpath / "README.md"
-    _no_symlink(res, "Form is filled in", tpath / "README.md", "README.md")
-    if not readme.is_file():
-        res.fail("Form is filled in", f"`{tdir}/README.md` is missing. Copy `tasks/_template/README.md` into your task folder and fill it in.")
-    if readme.stat().st_size > MAX_README_BYTES:
-        res.fail("Form is filled in", f"`{tdir}/README.md` is larger than {MAX_README_BYTES // 1000} KB. The form is text only: remove what is not part of it.")
-    text = readme.read_text(errors="replace")
-    fields = form.parse(text)
-    miss = form.missing(fields)
-    if miss:
-        res.fail("Form is filled in", [f"Missing or empty: {m}. Fill in the section `## {m}` in {tdir}/README.md." for m in miss])
-    res.passed("Form is filled in")
-    if fields.get("Task name", "").strip() != name:
-        res.note(f"The form says the task name is `{fields.get('Task name', '').strip()[:100]}` but the folder is `{name}`. The folder name is used.")
-    if not form.has_canary(text):
-        res.note("The README does not contain the ARGUS canary string. Please copy it from tasks/_template/README.md.")
-    for f in REQUIRED_FILES:
-        _no_symlink(res, "Required files are present", tpath / f, f)
-    absent = [f for f in REQUIRED_FILES if not (tpath / f).is_file()]
-    if absent:
-        res.fail("Required files are present", [
-            f"`{tdir}/{f}` is missing. " + ("Add an empty file if your verifier needs no packages." if f == "verifier-requirements.txt"
-                                            else "Copy it from tasks/_template and fill it in.") for f in absent])
-    res.passed("Required files are present")
-    labels, why = _load_labels(tpath / "labels.json")
+def folders_hint(ref, sha, name):
+    """A sentence about what the Hugging Face upload actually contains, for naming mistakes. Empty if it cannot be found out."""
+    folders = hf.top_folders(ref, sha)
+    if not folders:
+        return ""
+    return (f" The upload contains the top-level folder(s) {', '.join('`' + f + '`' for f in folders)}. "
+            f"Rename the folder to `{name}` (exactly like the Task name field) and upload again, or change the Task name field.")
+
+
+def resolve_submission(fields, res=None):
+    """Task name check + Hugging Face link check shared by check, review-files and fetch. -> (name, ref, sha, files).
+    Raises hf.LinkError (submitter's problem) or hf.HFUnavailable."""
+    name = fields.get("Task name", "").strip()
+    why = form.name_problem(name)
     if why:
-        res.fail("labels.json is valid", why)
-    res.passed("labels.json is valid")
-    try:
-        ref = _readme_link(text, name)
-    except hf.LinkError as e:
-        res.fail("Hugging Face link works", str(e))
-    if ref.path != name:
-        res.fail("Hugging Face link works", f"The link points to the folder `{ref.path}` of the dataset, but the task folder on GitHub is `{name}`. "
-                                           "Use the same name for both: rename one of them and update the link.")
-    try:
-        sha = hf.resolve(ref)
+        raise hf.LinkError(why)
+    ref = hf.parse_link(fields.get("Rollouts on Hugging Face", ""), name)
+    sha = hf.resolve(ref)
+    if res is not None:
         res.d["hf_sha"] = sha
-        files = hf.list_files(ref, sha)
+    if ref.path != name:
+        raise hf.LinkError(f"The link points to the folder `{ref.path}` of the dataset, but the Task name field says `{name}`. "
+                           f"The folder on Hugging Face must be named exactly like the Task name field.{folders_hint(ref, sha, name)}")
+    return name, ref, sha, hf.list_files(ref, sha)
+
+
+def _check_steps(res, args):
+    body_path = Path(args.issue_body)
+    if body_path.stat().st_size > MAX_BODY_BYTES:
+        res.fail("Form is filled in", f"The issue is larger than {MAX_BODY_BYTES // 1000} KB. The form is text only: shorten it, and put data on Hugging Face.")
+    text = body_path.read_text(encoding="utf-8", errors="replace")
+    fields = form.parse(text)
+    problems = [f"Missing or empty: {m}. Edit the issue and fill in {m}." for m in form.missing(fields)]
+    if not form.agreement_ok(fields.get(form.AGREEMENT, "")):
+        problems.append("Both boxes under Agreement must be ticked. Edit the issue and tick them.")
+    if problems:
+        res.fail("Form is filled in", problems)
+    res.passed("Form is filled in")
+    name = fields["Task name"].strip()
+    why = form.name_problem(name)
+    if why:
+        res.fail("Task name is valid", why)
+    res.d["task"] = name
+    res.passed("Task name is valid")
+    try:
+        _, ref, sha, files = resolve_submission(fields, res)
     except hf.LinkError as e:
         res.fail("Hugging Face link works", str(e))
     except hf.HFUnavailable as e:
@@ -226,8 +198,31 @@ def _check_steps(res, args):
     on_hf = _rollout_names(files, ref.path)
     if not any(p.startswith(ref.path.rstrip("/") + "/rollouts/") for p, _ in files):
         res.fail("Hugging Face link works", f"No files found in `{ref.path}/rollouts/` at commit `{sha}`. Upload your rollouts to the folder "
-                                           f"`{ref.path}/rollouts/` of the dataset `{HF_REPO}` and check that the link points to that upload.")
+                                           f"`{ref.path}/rollouts/` of the dataset `{HF_REPO}` and check that the link points to that upload."
+                                           + folders_hint(ref, sha, name))
     res.passed("Hugging Face link works", [f"Pinned to commit `{sha}`."])
+    present = {p.rsplit("/", 1)[-1] for p in _code_files(files, ref.path)}
+    absent = [f for f in REQUIRED_FILES if f not in present]
+    if absent:
+        res.fail("Required files are present", [
+            f"`{ref.path}/{f}` is missing from your Hugging Face upload. Add the file to your folder and upload again, then paste the new link in the issue."
+            + (" An empty file is fine if your verifier needs no packages." if f == "verifier-requirements.txt" else "") for f in absent])
+    res.passed("Required files are present")
+    sizes = dict(files)
+    if sizes.get(f"{ref.path}/labels.json", 0) > MAX_LABELS_BYTES:
+        res.fail("labels.json is valid", f"labels.json is larger than {MAX_LABELS_BYTES // 1_000_000} MB. It should only map file names to true or false.")
+    labels_dir = Path(args.work) / "labels"
+    try:
+        hf.download(ref, sha, labels_dir, [f"{ref.path}/labels.json"])
+    except hf.HFUnavailable as e:
+        res.note("Hugging Face was unreachable. This is a problem on our side, not in your submission.")
+        res.fail("labels.json is valid", str(e))
+    except (hf.LinkError, ValueError) as e:
+        res.fail("labels.json is valid", str(e))
+    labels, why = _load_labels(labels_dir / "labels.json")
+    if why:
+        res.fail("labels.json is valid", why)
+    res.passed("labels.json is valid")
     ghost = [k for k in labels if k not in on_hf]
     unlabeled = [f for f in on_hf if f not in labels]
     if ghost or unlabeled:        # checked against the full listing, so it also applies when only a sample is downloaded
@@ -237,7 +232,7 @@ def _check_steps(res, args):
     res.passed("labels.json matches the rollouts on Hugging Face")
     joined = Path(args.work) / "joined"
     try:
-        res.d["sampled"] = _join(repo, tdir, ref, sha, files, joined, float(args.max_bytes), res, int(args.max_files))
+        res.d["sampled"] = _join(ref, sha, files, joined, float(args.max_bytes), int(args.max_files))
     except hf.HFUnavailable as e:
         res.note("Hugging Face was unreachable. This is a problem on our side, not in your submission.")
         res.fail("Rollouts downloaded", str(e))
@@ -286,13 +281,15 @@ def cmd_check(args):
 
 
 def cmd_fetch(args):
-    repo = Path(args.repo_root)
-    tdir = args.task_dir.rstrip("/")
-    name = tdir.split("/")[-1]
-    ref = _readme_link((repo / tdir / "README.md").read_text(errors="replace"), name)
+    """For maintainers: download the whole folder (no sampling), so the verifier can be run locally."""
+    name = args.task
+    why = form.name_problem(name)
+    if why:
+        raise SystemExit(why)
+    ref = hf.parse_link(args.link, name)
     sha = hf.resolve(ref)
     files = hf.list_files(ref, sha)
-    _join(repo, tdir, ref, sha, files, args.dest, float("inf"), max_files=10**9)
+    _join(ref, sha, files, args.dest, float("inf"), max_files=10**9)
     print(f"{args.dest} (Hugging Face commit {sha})")
     return 0
 
@@ -300,16 +297,15 @@ def cmd_fetch(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="argus_ci")
     sp = ap.add_subparsers(dest="cmd", required=True)
-    c = sp.add_parser("check", help="check a PR's task folder (never runs submitter code)")
-    c.add_argument("--repo-root", default=".")
-    c.add_argument("--changed-files", required=True, help="git diff --name-only -z output (or one path per line)")
+    c = sp.add_parser("check", help="check an issue and the Hugging Face folder it points to (never runs submitter code)")
+    c.add_argument("--issue-body", required=True, help="file with the issue body")
     c.add_argument("--work", required=True)
     c.add_argument("--out-dir", required=True, help="gets report.json, rollouts.csv and verify-input/")
     c.add_argument("--max-bytes", type=float, default=10e9)
     c.add_argument("--max-files", type=int, default=MAX_FILES)
     c.set_defaults(fn=cmd_check)
 
-    from . import finalize, runner
+    from . import finalize, review, runner
     v = sp.add_parser("run-verifier", help="run verifier.py on every rollout, one child process each (untrusted)")
     v.add_argument("--input", required=True)
     v.add_argument("--out", required=True)
@@ -324,14 +320,19 @@ def main(argv=None):
     fz = sp.add_parser("finalize", help="validate the check output, merge the verdicts, render the comment and status")
     fz.add_argument("--report", required=True)
     fz.add_argument("--verdicts", required=True)
-    fz.add_argument("--pr-files", required=True, help="output of gh api repos/R/pulls/N/files --paginate")
     fz.add_argument("--out-md", required=True)
     fz.add_argument("--out-status", required=True)
     fz.set_defaults(fn=finalize.cmd_finalize)
 
-    f = sp.add_parser("fetch")
-    f.add_argument("--repo-root", default=".")
-    f.add_argument("--task-dir", required=True)
+    rv = sp.add_parser("review-files", help="write tasks/<name>/ (README from the form + code files from Hugging Face) for the review pull request")
+    rv.add_argument("--issue-body", required=True)
+    rv.add_argument("--issue-number", required=True, type=int)
+    rv.add_argument("--out-dir", required=True)
+    rv.set_defaults(fn=review.cmd_review_files)
+
+    f = sp.add_parser("fetch", help="download the whole Hugging Face folder of a task (for maintainers)")
+    f.add_argument("--link", required=True, help="the Hugging Face pull request link")
+    f.add_argument("--task", required=True, help="the task name (the folder name on Hugging Face)")
     f.add_argument("--dest", required=True)
     f.set_defaults(fn=cmd_fetch)
     args = ap.parse_args(argv)

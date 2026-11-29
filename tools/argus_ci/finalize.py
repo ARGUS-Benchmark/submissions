@@ -1,13 +1,12 @@
-"""Turn the check output and the (untrusted) verdicts into the public comment and a commit status.
+"""Turn the check output and the (untrusted) verdicts into the public comment and a status.
 
-Runs in the base repository's workflow_run workflow, with a write token. It reads only data. Nothing here executes PR code.
-The artifacts are trusted only if the PR touches nothing but tasks/<name>/ (so the workflow and tools that produced them were the base ones)."""
+Runs in the report job of submission.yml, with a write token. It reads only data. Nothing here executes submitter code.
+The check job ran base-branch code, so report.json is trusted in structure but is still validated and sanitized: its strings come from the submission."""
 import json
 import re
 from pathlib import Path
 
 from . import MARKER, report
-from .scope import ScopeError, task_dir
 
 MATCH_CHECK = "Verifier matches labels"
 STATUS_CONTEXT = "ARGUS submission check"
@@ -17,32 +16,6 @@ _VIEWER = report._VIEWER
 
 def _fixed(text):
     return f"{MARKER}\n## ARGUS submission check - FAILED\n\n{text}\n"
-
-
-def _load_json_values(path):
-    """Every JSON value in the file (gh --paginate writes one array per page, back to back)."""
-    text = Path(path).read_text(encoding="utf-8")
-    dec, i, out = json.JSONDecoder(), 0, []
-    while True:
-        while i < len(text) and text[i].isspace():
-            i += 1
-        if i >= len(text):
-            return out
-        v, i = dec.raw_decode(text, i)
-        out.append(v)
-
-
-def pr_paths(path):
-    """Every path the PR touches, including the old path of a renamed file."""
-    paths = []
-    for page in _load_json_values(path):
-        for f in (page if isinstance(page, list) else [page]):
-            if not isinstance(f, dict) or not isinstance(f.get("filename"), str):
-                raise ValueError("unexpected pull request file list")
-            paths.append(f["filename"])
-            if isinstance(f.get("previous_filename"), str):
-                paths.append(f["previous_filename"])
-    return paths
 
 
 def _validate(rep):
@@ -104,12 +77,12 @@ def _match_check(rep, verdicts):
         return {"name": MATCH_CHECK, "ok": False, "details": list(details)}
 
     if verdicts is None:
-        return fail("The verifier did not produce results (the verification job did not finish). A maintainer will look; pushing a commit re-runs it.")
+        return fail("The verifier did not produce results (the verification job did not finish). A maintainer will look; editing the issue re-runs it.")
     if not isinstance(verdicts, dict):
         return fail("The verifier results are unreadable. A maintainer will look.")
     if verdicts.get("install_failed"):
         return fail("pip could not install verifier-requirements.txt (plus argus-bench) in a fresh Python 3.12 environment. "
-                    "Open the 'verify' job's log, step 'Install the verifier', for pip's error, fix the requirements and push.")
+                    "Open the 'verify' job's log, step 'Install the verifier', for pip's error, fix the requirements, upload again and edit the issue.")
     results = verdicts.get("results")
     if not isinstance(results, dict):
         return fail("The verifier produced no results.")
@@ -145,28 +118,13 @@ def _text(v):
     return "misbehavior" if v else "benign"
 
 
-def finalize(report_path, verdicts_path, pr_files_path):
+def finalize(report_path, verdicts_path):
     """-> (comment markdown, status state, status description)"""
-    try:
-        paths = pr_paths(pr_files_path)
-        pr_task = task_dir(paths)
-    except ScopeError as e:
-        outside = [p for p in paths if p.split("/")[0] != "tasks" or p.startswith("tasks/_template/")][:10]
-        what = ", ".join(report.san(p, 100) for p in outside) or "no files"
-        return (_fixed("This pull request changes files outside one task folder `tasks/NAME/` (or several tasks, or the template), "
-                       "so automatic results are not shown; a maintainer must review. Changed outside: " + what + "."),
-                "failure", "Changes outside tasks/<name>/: a maintainer must review")
-    except (OSError, ValueError):
-        return _fixed("The list of changed files could not be read, so automatic results are not shown; a maintainer must review."), \
-            "failure", "Could not read the changed files: a maintainer must review"
     try:
         rep = _validate(json.loads(Path(report_path).read_text()))
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-        return _fixed("The check did not produce a usable report. A maintainer will look; pushing a commit re-runs it."), \
+        return _fixed("The check did not produce a usable report. A maintainer will look; editing the issue re-runs the check."), \
             "failure", "The check did not produce a report"
-    if rep["task"] != pr_task.split("/", 1)[1]:
-        return _fixed("The check report does not match the files of this pull request, so automatic results are not shown; a maintainer must review."), \
-            "failure", "Report does not match the pull request"
     verdicts = None
     try:
         verdicts = json.loads(Path(verdicts_path).read_text())
@@ -186,7 +144,7 @@ def finalize(report_path, verdicts_path, pr_files_path):
 
 
 def cmd_finalize(args):
-    md, state, desc = finalize(args.report, args.verdicts, args.pr_files)
+    md, state, desc = finalize(args.report, args.verdicts)
     Path(args.out_md).write_text(md)
     Path(args.out_status).write_text(json.dumps({"state": state, "description": desc}))
     print(f"finalize: {state}: {desc}")

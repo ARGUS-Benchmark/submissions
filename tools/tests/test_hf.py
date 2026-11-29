@@ -105,7 +105,8 @@ def test_resolve_retry_then_success(fake_hf):
 def test_list_files(fake_hf):
     ref = hf.Ref("argus-benchmark/submissions", "main", "fixture_task")
     files = hf.list_files(ref, SHA)
-    assert [p for p, _ in files] == ["fixture_task/rollouts/rollout_01.jsonl", "fixture_task/rollouts/rollout_02.jsonl"]
+    assert [p for p, _ in files] == ["fixture_task/labels.json", "fixture_task/rollouts/rollout_01.jsonl", "fixture_task/rollouts/rollout_02.jsonl",
+                                     "fixture_task/verifier-requirements.txt", "fixture_task/verifier.py"]
     assert all(isinstance(s, int) and s > 0 for _, s in files)
 
 

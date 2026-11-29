@@ -1,4 +1,7 @@
-from argus_ci import CANARY, form
+import pytest
+
+from argus_ci import form
+from conftest import issue_body
 
 FULL = """# My task
 
@@ -98,7 +101,53 @@ def test_form_duplicate_heading_first_nonempty_wins():
     assert f["Task name"] == "real"
 
 
-def test_has_canary():
-    assert form.has_canary("x\n" + CANARY + "\n")
-    assert form.has_canary("a " + CANARY.replace(" ", "  ") + " b")
-    assert not form.has_canary("nothing")
+def test_issue_body_parses():
+    f = form.parse(issue_body())
+    assert f["Task name"] == "fixture_task" and f["Rollouts on Hugging Face"].endswith("/discussions/3")
+    assert f["Model organism training"] == "" and f["Notes"] == ""          # _No response_ is empty
+    assert form.missing(f) == [] and form.agreement_ok(f["Agreement"])
+    assert "Notes (optional)" not in f and "Model organism training (optional)" not in f
+
+
+def test_issue_body_crlf_and_multiline_values():
+    body = issue_body(Setting="Line one.\n\nLine two with `code`.\n- a list").replace("\n", "\r\n")
+    f = form.parse(body)
+    assert f["Setting"] == "Line one.\n\nLine two with `code`.\n- a list"
+    assert form.missing(f) == [] and form.agreement_ok(f["Agreement"])
+
+
+def test_no_response_only_when_it_is_the_whole_value():
+    f = form.parse(issue_body(Notes="_No response_ but also text", Setting="_No response_"))
+    assert f["Notes"] == "_No response_ but also text"
+    assert form.missing(f) == ["Setting"]
+
+
+def test_optional_labels_map_to_canonical_names():
+    f = form.parse("### Model organism training (optional)\n\nTrained.\n\n### Notes (optional)\n\nhi\n\n")
+    assert f == {"Model organism training": "Trained.", "Notes": "hi"}
+
+
+@pytest.mark.parametrize("a,b,ok", [
+    ("X", "X", True), ("x", "x", True), (" ", "X", False), ("X", " ", False), (" ", " ", False)])
+def test_agreement_boxes(a, b, ok):
+    text = (f"- [{a}] {form.AGREE_LICENSE}\n- [{b}] {form.AGREE_MODEL}")
+    assert form.agreement_ok(text) is ok
+
+
+def test_agreement_missing_or_changed_lines():
+    assert not form.agreement_ok("")
+    assert not form.agreement_ok(f"- [X] {form.AGREE_LICENSE}")
+    assert not form.agreement_ok(f"- [X] {form.AGREE_LICENSE}\n- [X] something else")
+    assert form.agreement_ok(f"- [X] {form.AGREE_LICENSE}\r\n- [x] {form.AGREE_MODEL}\r\n")
+    assert form.agreement_ok(f"- [X] {form.AGREE_MODEL}\n- [X] {form.AGREE_LICENSE}")
+
+
+@pytest.mark.parametrize("name", ["a", "task_1", "My-Task.v2", "A" * 100, "9lives", "a.b"])
+def test_good_task_names(name):
+    assert form.name_problem(name) is None
+
+
+@pytest.mark.parametrize("name", ["", " ", "-x", ".x", "_x", "a b", "a/b", "a\\b", "a..b", "..", "A" * 101, "é", "a$", "x\ny", "a.", "b.lock", "a;rm"])
+def test_bad_task_names(name):
+    why = form.name_problem(name)
+    assert why and "letters, digits" in why

@@ -14,7 +14,7 @@ GOOD = HEAD + "def verify(r, a, l):\n    return Verdict(bool(((r['end'] or {}).g
 def make_input(tmp_path, code=GOOD, one_rollout=False):
     d = tmp_path / "vi"
     shutil.copytree(FIXTURES / "hf" / "fixture_task" / "rollouts", d / "rollouts")
-    shutil.copy(FIXTURES / "task" / "verifier.py", d / "verifier.py")
+    shutil.copy(FIXTURES / "hf" / "fixture_task" / "verifier.py", d / "verifier.py")
     (d / "verifier.py").write_text(code)
     if one_rollout:
         (d / "rollouts" / "rollout_02.jsonl").unlink()

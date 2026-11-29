@@ -13,6 +13,7 @@ MAX_LINE = 600
 _VIEWER = re.compile(r"^https://argus-benchmark\.github\.io/submissions/viewer/\?url=[A-Za-z0-9%._~-]+$")
 
 
+FOOTER = "To re-run: edit this issue (for example after uploading again and pasting the new link)."
 _SPECIAL = set("\\*_[]()<>|#!~&")
 _ZWJ = "\u200d"
 
@@ -117,7 +118,7 @@ def render(result):
     md = "\n".join(head + mid + table) + "\n"
     if len(md) > LIMIT:                       # only possible if checks/notes are enormous: hard stop
         md = md[:LIMIT - 200].rsplit("\n", 1)[0] + "\n\n(Report cut short. See the CI artifact `argus-check` for everything.)\n"
-    return md
+    return md + "\n" + FOOTER + "\n"
 
 
 def _csv(v):

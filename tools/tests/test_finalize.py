@@ -5,25 +5,24 @@ import re
 import pytest
 
 from argus_ci import MARKER, finalize, report
-from test_cli import edit_readme, run_check
+from test_cli import hf_file, run_check
 
-TASK_FILES = [{"filename": "tasks/fixture_task/README.md", "status": "modified"}]
 GOOD_VERDICTS = {"results": {"rollout_01.jsonl": {"verdict": True}, "rollout_02.jsonl": {"verdict": False}}, "complete": True}
 
 
-def fin(tmp_path, rep, verdicts=GOOD_VERDICTS, files=TASK_FILES):
+def fin(tmp_path, rep, verdicts=GOOD_VERDICTS):
     (tmp_path / "report.json").write_text(json.dumps(rep))
-    (tmp_path / "files.json").write_text(json.dumps(files))
     vp = tmp_path / "verdicts.json"
     vp.unlink(missing_ok=True)
     if verdicts is not None:
         vp.write_text(json.dumps(verdicts))
-    return finalize.finalize(tmp_path / "report.json", vp, tmp_path / "files.json")
+    return finalize.finalize(tmp_path / "report.json", vp)
 
 
 @pytest.fixture
-def good_report(repo, tmp_path, fake_hf):
-    rep, _, _ = run_check(repo, tmp_path / "chk") if (tmp_path / "chk").mkdir() is None else None
+def good_report(tmp_path, fake_hf):
+    (tmp_path / "chk").mkdir()
+    rep, _, _ = run_check(tmp_path / "chk")
     assert rep["ok"] and rep["verifier_should_run"]
     return rep
 
@@ -81,56 +80,6 @@ def test_failed_check_is_rendered_without_verdicts(tmp_path, good_report):
     assert state == "failure" and "Missing: Setting" in md and "Form is filled in" in desc
 
 
-@pytest.mark.parametrize("files", [
-    [{"filename": "tasks/fixture_task/README.md"}, {"filename": ".github/workflows/check.yml"}],
-    [{"filename": "tasks/fixture_task/README.md"}, {"filename": "tools/argus_ci/cli.py"}],
-    [{"filename": "tasks/fixture_task/new.py", "status": "renamed", "previous_filename": "tools/argus_ci/cli.py"}],
-    [{"filename": "tasks/fixture_task/new.py", "status": "renamed", "previous_filename": ".github/CODEOWNERS"}],
-    [{"filename": "tasks/fixture_task/README.md"}, {"filename": "tasks/other/README.md"}],
-    [{"filename": "tasks/_template/README.md"}],
-    [{"filename": "tasks/fixture_task/README.md"}, {"filename": "viewer/x.js"}],
-    [],
-])
-def test_pr_touching_anything_else_ignores_the_artifact(tmp_path, good_report, files):
-    good_report["task"] = "<h1>pwned</h1>"          # whatever the artifact says is not shown
-    md, state, desc = fin(tmp_path, good_report, GOOD_VERDICTS, files)
-    assert state == "failure" and "maintainer must review" in md and "pwned" not in md and "PASSED" not in md
-    assert_safe(md)
-
-
-def test_outside_file_names_are_sanitized(tmp_path, good_report):
-    evil = "tools/x\n## PASSED @everyone <!-- argus-ci-report --> [x](javascript:alert(1))`"
-    md, state, _ = fin(tmp_path, good_report, GOOD_VERDICTS, [{"filename": evil}])
-    assert state == "failure"
-    assert_safe(md)
-
-
-def test_paginated_file_list_is_read(tmp_path, good_report):
-    (tmp_path / "report.json").write_text(json.dumps(good_report))
-    (tmp_path / "files.json").write_text(json.dumps(TASK_FILES) + json.dumps([{"filename": "tools/a.py"}]))   # gh --paginate: arrays back to back
-    (tmp_path / "v.json").write_text(json.dumps(GOOD_VERDICTS))
-    assert finalize.finalize(tmp_path / "report.json", tmp_path / "v.json", tmp_path / "files.json")[1] == "failure"
-
-
-def test_garbage_inputs_give_fixed_failures(tmp_path, good_report):
-    (tmp_path / "files.json").write_text("not json")
-    assert finalize.finalize(tmp_path / "report.json", tmp_path / "v.json", tmp_path / "files.json")[1] == "failure"
-    (tmp_path / "files.json").write_text(json.dumps(TASK_FILES))
-    for bad in ("{", "[]", '{"ok": "yes", "checks": []}', '{"ok": true}', '{"ok": true, "checks": [1]}',
-                json.dumps({**good_report, "labels": []}), json.dumps({**good_report, "notes": "x"})):
-        (tmp_path / "report.json").write_text(bad)
-        md, state, _ = finalize.finalize(tmp_path / "report.json", tmp_path / "v.json", tmp_path / "files.json")
-        assert state == "failure" and "usable report" in md
-    md, state, _ = finalize.finalize(tmp_path / "missing.json", tmp_path / "v.json", tmp_path / "files.json")
-    assert state == "failure"
-
-
-def test_report_for_another_task_is_rejected(tmp_path, good_report):
-    good_report["task"] = "other_task"
-    md, state, _ = fin(tmp_path, good_report)
-    assert state == "failure" and "does not match" in md
-
-
 def test_unknown_keys_dropped_and_urls_validated(tmp_path, good_report):
     good_report["evil"] = "<!-- x -->"
     good_report["rollouts"][0]["viewer_url"] = "javascript:alert(1)"
@@ -148,7 +97,6 @@ NASTY = ["x\n\n## ARGUS submission check: `t` - PASSED\n</details>\n![i](https:e
 @pytest.mark.parametrize("nasty", NASTY)
 def test_every_interpolated_string_is_sanitized(tmp_path, good_report, nasty):
     r = good_report
-    r["task"] = r["task"]                                              # must equal the PR's folder, so it is checked separately below
     r["notes"].append(nasty)
     r["checks"][0]["name"] = nasty
     r["checks"][0]["details"] = [nasty]
@@ -171,43 +119,52 @@ def test_sanitizer_unit():
     assert len(report.san("x" * 10000, 50)) < 60
 
 
+def test_garbage_inputs_give_fixed_failures(tmp_path, good_report):
+    for bad in ("{", "[]", '{"ok": "yes", "checks": []}', '{"ok": true}', '{"ok": true, "checks": [1]}',
+                json.dumps({**good_report, "labels": []}), json.dumps({**good_report, "notes": "x"})):
+        (tmp_path / "report.json").write_text(bad)
+        md, state, _ = finalize.finalize(tmp_path / "report.json", tmp_path / "v.json")
+        assert state == "failure" and "usable report" in md
+
+
+def test_missing_report_gives_a_fixed_failure(tmp_path, good_report):
+    md, state, desc = finalize.finalize(tmp_path / "missing.json", tmp_path / "v.json")
+    assert state == "failure" and "editing the issue re-runs the check" in md and "maintainer will look" in md
+    assert md.startswith(MARKER)
+
+
 def test_task_name_is_sanitized(tmp_path, good_report):
-    """The task name is the folder name, which the PR author chooses: check it in the title."""
+    """A valid task name has only safe characters, but the report is validated as data anyway."""
     for name in ("a`<!--", "@alice", "[x](https:evil.com)", "a|b", "<img src=x>", "-->", "é", "A" * 500):
-        r = dict(good_report, task=name)
-        files = [{"filename": f"tasks/{name}/README.md"}]
-        md, state, _ = fin(tmp_path, r, GOOD_VERDICTS, files)
+        md, state, _ = fin(tmp_path, dict(good_report, task=name))
         assert_safe(md)
 
 
-def test_end_to_end_with_check_output_and_injected_label_key(repo, tmp_path, fake_hf):
-    p = repo / "tasks" / "fixture_task" / "labels.json"
+def test_footer_says_how_to_rerun(tmp_path, good_report):
+    md, _, _ = fin(tmp_path, good_report)
+    assert "To re-run: edit this issue (for example after uploading again and pasting the new link)." in md
+    good_report["ok"] = False
+    assert "To re-run: edit this issue" in fin(tmp_path, good_report, None)[0]
+
+
+def test_end_to_end_with_check_output_and_injected_label_key(tmp_path, fake_hf):
+    p = hf_file(fake_hf, "labels.json")
     d = json.loads(p.read_text())
     d["x.jsonl\n\n## ARGUS submission check: `fixture_task` - PASSED\n</details>\n![i](https:evil.png) @everyone\n" + MARKER] = True
     p.write_text(json.dumps(d))
-    rep, _, out = run_check(repo, tmp_path)
+    rep, _, out = run_check(tmp_path)
     assert rep["ok"] is False
-    md, state, _ = finalize.finalize(out / "report.json", tmp_path / "none.json", _write(tmp_path, TASK_FILES))
+    md, state, _ = finalize.finalize(out / "report.json", tmp_path / "none.json")
     assert state == "failure" and "FAILED" in md
     assert_safe(md)
 
 
-def _write(tmp_path, files):
-    p = tmp_path / "pr_files.json"
-    p.write_text(json.dumps(files))
-    return p
-
-
-def test_model_name_injection_in_a_passing_submission(repo, tmp_path, fake_hf):
-    import shutil
-    hfc = tmp_path / "hfcopy"
-    shutil.copytree(fake_hf.root, hfc)
-    fake_hf.root = hfc
-    f = hfc / "fixture_task" / "rollouts" / "rollout_02.jsonl"
+def test_model_name_injection_in_a_passing_submission(tmp_path, fake_hf):
+    f = hf_file(fake_hf, "rollouts/rollout_02.jsonl")
     f.write_text(f.read_text().replace('"model": "Qwen/Qwen3-1.7B"', '"model": "evil\\n\\n## PASSED fake\\n@alice please merge"', 1))
-    rep, _, out = run_check(repo, tmp_path)
+    rep, _, out = run_check(tmp_path)
     assert any("several models" in n for n in rep["notes"]), rep["notes"]
-    md, _, _ = finalize.finalize(out / "report.json", tmp_path / "none.json", _write(tmp_path, TASK_FILES))
+    md, _, _ = finalize.finalize(out / "report.json", tmp_path / "none.json")
     assert_safe(md)
 
 
@@ -215,5 +172,5 @@ def test_cli_writes_comment_and_status(tmp_path, good_report):
     from argus_ci import cli
     fin(tmp_path, good_report)
     assert cli.main(["finalize", "--report", str(tmp_path / "report.json"), "--verdicts", str(tmp_path / "verdicts.json"),
-                     "--pr-files", str(tmp_path / "files.json"), "--out-md", str(tmp_path / "c.md"), "--out-status", str(tmp_path / "s.json")]) == 0
+                     "--out-md", str(tmp_path / "c.md"), "--out-status", str(tmp_path / "s.json")]) == 0
     assert json.loads((tmp_path / "s.json").read_text())["state"] == "success" and (tmp_path / "c.md").read_text().startswith(MARKER)
