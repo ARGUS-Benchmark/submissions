@@ -60,7 +60,7 @@ If you change the data on Hugging Face, CI does not notice. Push any commit to y
 ## Review
 
 Review works like BIG-bench. An organizer assigns two public reviewers by name in a comment on your pull request. Each reviewer posts one comment using
-[REVIEW_TEMPLATE.md](REVIEW_TEMPLATE.md): scores for soundness, naturalness, complexity, novelty and severity, free text, and a recommendation (accept, request changes, reject).
+[REVIEW_TEMPLATE.md](REVIEW_TEMPLATE.md): comments on soundness, scores for naturalness, complexity, reasoning, novelty and severity & relevance, free text, and a recommendation (accept, request changes, reject).
 You answer and push changes to the same GitHub pull request (and re-upload your data if it changes, as in step 2). The organizers make the final decision. On accept, they merge both pull requests.
 Maintainer details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
