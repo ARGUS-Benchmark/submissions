@@ -68,7 +68,7 @@ If you change the data on Hugging Face, CI does not notice until you edit the is
 ## Review
 
 When your checks pass, an organizer adds the label `review` to your issue. A bot then opens a pull request `task/<task_name>` that adds your task as `tasks/<task_name>/`:
-the form text as a README, and your `labels.json`, `verifier.py`, `verifier-requirements.txt` and `verifier_config.json`. The rollouts stay on Hugging Face and the README links to them.
+the form text as a README, and your `labels.json`, `verifier.py`, `verifier-requirements.txt` and `verifier_config.json`. The rollouts stay on Hugging Face and the README links to them. The bot also adds `rollouts.csv`: each rollout's ID (`<task_name>/<file name without .jsonl>`), label and SHA-256 hash, so every rollout can be cited and any later change to it shows.
 Reviewers can comment on the lines of those files.
 
 Review works like BIG-bench. An organizer @-mentions two public reviewers in a comment on that pull request. Each reviewer posts one comment using

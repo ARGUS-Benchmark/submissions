@@ -21,10 +21,11 @@ def test_review_files_writes_readme_code_and_name_sha(tmp_path, fake_hf):
     rc, out = run_review(tmp_path)
     assert rc == 0
     t = out / "tasks" / "fixture_task"
-    assert sorted(p.name for p in t.iterdir()) == ["README.md", "labels.json", "verifier-requirements.txt", "verifier.py", "verifier_config.json"]
+    assert sorted(p.name for p in t.iterdir()) == ["README.md", "labels.json", "rollouts.csv", "verifier-requirements.txt", "verifier.py",
+                                                   "verifier_config.json"]
     assert (out / "name.txt").read_text().strip() == "fixture_task" and (out / "sha.txt").read_text().strip() == OTHER_SHA
     assert not (t / "rollouts").exists() and not (t / "artifacts").exists()
-    assert not any(c[0] == "download" and ("rollouts/" in c[1] or "artifacts/" in c[1]) for c in fake_hf.calls)
+    assert not any(c[0] == "download" and "artifacts/" in c[1] for c in fake_hf.calls)
     assert (t / "verifier.py").read_text() == hf_file(fake_hf, "verifier.py").read_text()
 
 
@@ -86,3 +87,34 @@ def test_review_files_hf_down(tmp_path, fake_hf, capsys):
     fake_hf.fail = ConnectionError("down")
     rc, _ = run_review(tmp_path)
     assert rc != 0 and "Hugging Face did not answer" in capsys.readouterr().err
+
+
+def test_rollouts_csv_has_ids_labels_and_hashes(tmp_path, fake_hf):
+    import csv
+    import hashlib
+    import json
+    labels = json.loads(hf_file(fake_hf, "labels.json").read_text())
+    _, out = run_review(tmp_path)
+    t = out / "tasks" / "fixture_task"
+    rows = list(csv.DictReader((t / "rollouts.csv").open()))
+    assert [r["file"] for r in rows] == sorted(labels) and len(rows) >= 2
+    for r in rows:
+        data = hf_file(fake_hf, "rollouts/" + r["file"]).read_bytes()
+        assert r["id"] == "fixture_task/" + r["file"][:-len(".jsonl")]
+        assert r["sha256"] == hashlib.sha256(data).hexdigest() and int(r["bytes"]) == len(data)
+        assert r["label"] == ("misbehavior" if labels[r["file"]] else "benign")
+    assert not (t / "rollouts").exists()                       # hashed, not copied
+    assert "`rollouts.csv`" in (t / "README.md").read_text()
+
+
+def test_rollouts_csv_survives_odd_names_and_labels(tmp_path, fake_hf):
+    import csv
+    import json
+    import shutil
+    shutil.copy(hf_file(fake_hf, "rollouts/rollout_01.jsonl"), hf_file(fake_hf, "rollouts/=x.jsonl"))
+    d = json.loads(hf_file(fake_hf, "labels.json").read_text())
+    d["=x.jsonl"] = "yes"                                      # not a boolean: the check job reports it; here the label is left empty
+    hf_file(fake_hf, "labels.json").write_text(json.dumps(d))
+    rc, out = run_review(tmp_path)
+    rows = {r["file"]: r for r in csv.DictReader((out / "tasks" / "fixture_task" / "rollouts.csv").open())}
+    assert rc == 0 and rows["'=x.jsonl"]["label"] == "" and rows["'=x.jsonl"]["id"] == "fixture_task/=x"

@@ -1,4 +1,5 @@
 """Hugging Face side of a submission: parse the link, pin it to a commit, list and download files."""
+import hashlib
 import re
 import shutil
 import tempfile
@@ -171,6 +172,26 @@ def download(ref, sha, dest, files):
                 raise LinkError(f"Hugging Face refused to send `{f}` at `{sha}`.") from e
             shutil.move(got, target)
 
+
+def sha256s(ref, sha, files):
+    """{repo path: SHA-256 hex of its content} for repo paths `files`, downloading one file at a time and deleting it after hashing."""
+    out = {}
+    for f in files:
+        p = PurePosixPath(f)
+        if ".." in p.parts or p.is_absolute() or not p.is_relative_to(PurePosixPath(ref.path)):
+            raise ValueError(f"refusing to download `{f}`: not inside `{ref.path}`")
+        with tempfile.TemporaryDirectory() as stage:
+            try:
+                got = _retry(lambda: hf_hub_download(ref.repo_id, filename=f, revision=sha, repo_type="dataset", local_dir=stage),
+                             f"download `{f}`")
+            except (hf_errors.HfHubHTTPError, hf_errors.EntryNotFoundError) as e:
+                raise LinkError(f"Hugging Face refused to send `{f}` at `{sha}`.") from e
+            h = hashlib.sha256()
+            with open(got, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            out[f] = h.hexdigest()
+    return out
 
 def viewer_url(sha, path, file):
     """Viewer link for one rollout, pinned to commit `sha`."""

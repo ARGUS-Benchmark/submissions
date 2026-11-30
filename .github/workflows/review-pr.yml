@@ -7,8 +7,8 @@ name: review-pr
 # Repository setting needed once: Settings > Actions > General > Workflow permissions >
 # "Allow GitHub Actions to create and approve pull requests" must be on, or `gh pr create` fails.
 #
-# This workflow checks out main and never runs submitted code: it only copies the form text and downloads a few small files
-# (labels.json, verifier.py, ...) from Hugging Face.
+# This workflow checks out main and never runs submitted code: it only copies the form text, downloads a few small files
+# (labels.json, verifier.py, ...) from Hugging Face, and hashes each rollout for rollouts.csv.
 on:
   issues:
     types: [labeled, edited]
