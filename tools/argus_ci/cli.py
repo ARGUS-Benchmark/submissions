@@ -59,7 +59,7 @@ def _write(res, out_dir):
 
 
 def _rollout_names(files, path):
-    """File names directly inside <path>/rollouts/ that argus-bench would treat as rollouts."""
+    """File names directly inside <path>/rollouts/ that argus-utils would treat as rollouts."""
     pre = path.rstrip("/") + "/rollouts/"
     return sorted(p[len(pre):] for p, _ in files if p.startswith(pre) and "/" not in p[len(pre):]
                   and p.endswith(".jsonl") and not p[len(pre):].startswith("."))
@@ -102,7 +102,7 @@ def _join(ref, sha, files, dest, max_bytes, max_files=MAX_FILES):
     dest.mkdir(parents=True)
     hf.download(ref, sha, dest, _code_files(files, ref.path))
     lp = dest / "labels.json"
-    if lp.exists() and lp.read_bytes().startswith(b"\xef\xbb\xbf"):     # a byte order mark is accepted here, but argus-bench would not read it
+    if lp.exists() and lp.read_bytes().startswith(b"\xef\xbb\xbf"):     # a byte order mark is accepted here, but argus-utils would not read it
         lp.write_bytes(lp.read_bytes()[3:])
     sampled, kept = _download(ref, sha, files, dest, max_bytes, max_files)
     if sampled:
@@ -116,7 +116,7 @@ def _join(ref, sha, files, dest, max_bytes, max_files=MAX_FILES):
 
 
 def _rows(joined, sha, path):
-    from argus_bench import load_rollout
+    from argus_utils import load_rollout
     try:
         labels = json.loads((joined / "labels.json").read_text())
     except (OSError, ValueError):
@@ -183,7 +183,7 @@ def name_mismatch(ref, sha, name):
 
 
 def _ignored_files(files, path):
-    """Lines about files in rollouts/ that argus-bench does not treat as rollouts (not *.jsonl, or in a subfolder). At most 10."""
+    """Lines about files in rollouts/ that argus-utils does not treat as rollouts (not *.jsonl, or in a subfolder). At most 10."""
     pre = path.rstrip("/") + "/rollouts/"
     bad = sorted(p[len(pre):] for p, _ in files if p.startswith(pre) and not any(part.startswith(".") for part in p[len(pre):].split("/"))
                  and ("/" in p[len(pre):] or not p.endswith(".jsonl")))
@@ -315,7 +315,7 @@ def _check_upload(res, ref, name):
 
 
 def _config_revision_problem(joined):
-    """verifier_config.json must name its revision as a full 40-character hash (argus-bench only warns). None if fine or if the file is unreadable
+    """verifier_config.json must name its revision as a full 40-character hash (argus-utils only warns). None if fine or if the file is unreadable
     (check_submission reports that)."""
     try:
         cfg = json.loads((Path(joined) / "verifier_config.json").read_text(encoding="utf-8"))
@@ -431,7 +431,7 @@ def _check_steps(res, args):
     res.d["rollout_files"] = [r["file"] for r in res.d["rollouts"]]
     res.d["labels"] = {k: v for k, v in labels.items() if k in res.d["rollout_files"]}
     res.passed("Rollouts downloaded")
-    from argus_bench.submission import check_submission
+    from argus_utils.submission import check_submission
     try:
         problems, warnings, info = check_submission(joined, run=False)
     except Exception as e:            # whatever the submitter's files do to the checker is a problem with the files

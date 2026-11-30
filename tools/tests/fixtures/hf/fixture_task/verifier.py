@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from argus_bench import Verdict
+from argus_utils import Verdict
 
 
 def verify(rollout: dict, artifacts_dir: Path, llm) -> Verdict:

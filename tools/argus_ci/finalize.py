@@ -95,7 +95,7 @@ def _match_check(rep, verdicts, run_url=None):
         tail = [ln.strip()[:300] for ln in err[:20000].splitlines() if ln.strip()][-15:] if isinstance(err, str) else []
         where = f"The whole log is in the 'verify' job, step 'Install the verifier': {run_url}" if run_url else \
             "The whole log is in the 'verify' job, step 'Install the verifier'."
-        return fail("pip could not install verifier-requirements.txt (plus argus-bench) in a fresh Python 3.12 environment. "
+        return fail("pip could not install verifier-requirements.txt (plus argus-utils) in a fresh Python 3.12 environment. "
                     "Fix the requirements, upload again and edit the issue." + ("" if tail else " " + where),
                     *(["The end of pip's output:"] + tail + [where] if tail else []))
     results = verdicts.get("results")

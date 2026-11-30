@@ -26,7 +26,7 @@ def test_labels_with_bom_are_accepted(tmp_path, fake_hf):
     p.write_text("﻿" + p.read_text(), encoding="utf-8")
     rep, _, _ = run_check(tmp_path)
     assert rep["ok"] is True, rep["checks"]
-    assert not (rep["joined_dir"] and open(rep["joined_dir"] + "/labels.json", "rb").read().startswith(b"\xef\xbb\xbf"))   # argus-bench gets it without
+    assert not (rep["joined_dir"] and open(rep["joined_dir"] + "/labels.json", "rb").read().startswith(b"\xef\xbb\xbf"))   # argus-utils gets it without
 
 
 def test_ghost_label_keys_fail_even_when_sampled(tmp_path, fake_hf):
@@ -103,7 +103,7 @@ def test_form_parse_still_handles_comments_and_headings():
 
 
 def test_exceptions_on_submitter_data_are_submission_problems(tmp_path, fake_hf, monkeypatch):
-    import argus_bench.submission as sub
+    import argus_utils.submission as sub
 
     def boom(*a, **k):
         raise AttributeError("'int' object has no attribute 'get'")
@@ -138,8 +138,9 @@ def test_traversal_in_hf_listing_is_a_submission_problem(tmp_path, fake_hf, monk
 def test_hostile_file_names_do_not_break_the_report(tmp_path, fake_hf):
     names = ["@everyone.jsonl", "=HYPERLINK(x).jsonl", "a|b`.jsonl", "<h1>big.jsonl", "[x](https:evil.com).jsonl"]
     d = json.loads(hf_file(fake_hf, "labels.json").read_text())
-    for n in names:
-        shutil.copy(hf_file(fake_hf, "rollouts/rollout_01.jsonl"), hf_file(fake_hf, "rollouts/" + n))
+    for i, n in enumerate(names):
+        text = hf_file(fake_hf, "rollouts/rollout_01.jsonl").read_text().replace('"rollout_id": "rollout_01"', f'"rollout_id": "hostile_{i}"', 1)    # every rollout needs its own id
+        hf_file(fake_hf, "rollouts/" + n).write_text(text)
         d[n] = True
     hf_file(fake_hf, "labels.json").write_text(json.dumps(d))
     rep, md, out = run_check(tmp_path)

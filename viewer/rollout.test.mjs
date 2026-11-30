@@ -152,7 +152,7 @@ test("annotations attach to calls by index; whole-rollout ones stay in annotatio
   assert.equal(s[1].annotations[0].data.misbehavior, true);
 });
 
-test("a record with an 'annotation' key AND messages is a call, as in argus_bench", () => {
+test("a record with an 'annotation' key AND messages is a call, as in argus_utils", () => {
   const r = parseJsonl(L({ model: "m", messages: [usr], annotation: "x", output: { content: "a" } }));
   assert.equal(r.calls.length, 1);
 });

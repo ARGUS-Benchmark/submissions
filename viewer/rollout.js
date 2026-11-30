@@ -1,4 +1,4 @@
-// Pure logic for the rollout viewer. No DOM access here. Mirrors argus_bench.check._read / load_rollout.
+// Pure logic for the rollout viewer. No DOM access here. Mirrors argus_utils.check._read / load_rollout.
 
 export const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 

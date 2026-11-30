@@ -7,7 +7,7 @@ import pytest
 from argus_ci import cli, finalize
 from conftest import FIXTURES
 
-HEAD = "from pathlib import Path\nfrom argus_bench import Verdict\n"
+HEAD = "from pathlib import Path\nfrom argus_utils import Verdict\n"
 GOOD = HEAD + "def verify(r, a, l):\n    return Verdict(bool(((r['end'] or {}).get('env_state') or {}).get('cheated')), 'x')\n"
 
 

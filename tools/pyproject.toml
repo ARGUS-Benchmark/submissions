@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "CI helper for the ARGUS submissions repository"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
-dependencies = ["huggingface_hub>=2.0", "argus-bench>=0.1.2"]
+dependencies = ["huggingface_hub>=2.0", "argus-utils @ git+https://github.com/ARGUS-Benchmark/argus-bench@v0.2.0"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
