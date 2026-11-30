@@ -8,7 +8,8 @@ name: decide
 #
 # pull_request_target runs the workflow from main with a write token. It never checks out or runs the pull request's code:
 # it checks out main, and reads the pull request and the issue only as text.
-# This is the only workflow that uses the secret HF_TOKEN, and only the step "Merge or close on Hugging Face" gets it. See CONTRIBUTING.md.
+# This is the only workflow that uses the secret HF_TOKEN, and only the step "Merge or close on Hugging Face" gets it.
+# Setup it needs: the repository secret HF_TOKEN, a fine-grained Hugging Face token with write access to argus-benchmark/submissions (discussions and pull requests) and nothing else.
 on:
   pull_request_target:
     types: [closed]

@@ -82,7 +82,6 @@ The organizers make the final decision, and they only act on GitHub:
 
 If the Hugging Face pull request changed after it was checked, the workflow does not merge it. It comments on the issue, and you may be asked to edit the issue so that it is checked again.
 So do not change your Hugging Face upload after you have opened the issue, unless you also edit the issue.
-Maintainer details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
