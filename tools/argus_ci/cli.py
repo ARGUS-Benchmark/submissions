@@ -159,6 +159,7 @@ MATCH_NAME = "Task name matches the folder on Hugging Face"
 UPLOAD_ONLY = "Upload only changes your folder"
 MODEL_CHECK = "Model exists on Hugging Face"
 REVIEWERS_CHECK = "Reviewer usernames exist on GitHub"
+AUTHORS_CHECK = "Author usernames exist on GitHub"
 HF_DOWN = "Hugging Face was unreachable. This is a problem on our side, not in your submission."
 
 
@@ -267,6 +268,23 @@ def _check_reviewers(res, fields):
     res.passed(REVIEWERS_CHECK, [f"Found on GitHub: {', '.join(shown)}."] if shown else [])
 
 
+def _check_authors(res, fields):
+    names = form.author_usernames(fields.get("Authors", ""))
+    if not names:
+        return                                          # a username is optional for an author without a GitHub account
+    if len(names) > form.MAX_AUTHOR_USERNAMES:
+        res.fail(AUTHORS_CHECK, f"Authors has {len(names)} GitHub usernames. Give at most {form.MAX_AUTHOR_USERNAMES}.")
+    missing, unknown = github.check_reviewers(names)
+    if missing:
+        res.fail(AUTHORS_CHECK, [f"These GitHub usernames do not exist: {', '.join('`' + n[:60] + '`' for n in missing)}. "
+                                 "Check the spelling in Authors (a person's username, not an organization, written with @). "
+                                 "An author without a GitHub account can be listed without a username."])
+    if unknown:
+        res.note("GitHub could not be reached, so these author usernames were not checked: " + ", ".join(f"`{n}`" for n in unknown) + ".")
+    shown = [f"{n} ({github.DISPLAY_NAMES[n.lower()]})" if github.DISPLAY_NAMES.get(n.lower()) else n for n in names if n not in unknown]
+    res.passed(AUTHORS_CHECK, [f"Found on GitHub: {', '.join(shown)}."] if shown else [])
+
+
 def _check_model(res, fields):
     try:
         why = hf.model_problem(fields.get("Model", ""), fields.get("Model revision", ""))
@@ -353,6 +371,7 @@ def _check_steps(res, args):
     # The checks that only need the form all run, so a submitter sees every problem at once. A field that is empty is reported once, by the first.
     empty = set(form.missing(fields))
     for needs, step in ((None, _check_form), ({"Task name"}, _check_name), ({"Reviewer GitHub usernames"}, _check_reviewers),
+                        ({"Authors"}, _check_authors),
                         ({"Model", "Model revision"}, _check_model)):
         if needs and needs & empty:
             continue

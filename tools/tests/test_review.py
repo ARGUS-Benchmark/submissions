@@ -49,6 +49,13 @@ def test_readme_includes_optional_training_when_given(tmp_path, fake_hf):
     assert text.index("## Verification") < text.index("## Model organism training") < text.index("## Rollouts on Hugging Face")
 
 
+def test_readme_includes_paper_after_notes_when_given(tmp_path, fake_hf):
+    _, out = run_review(tmp_path, Notes="Short.", Paper_or_preprint="https://arxiv.org/abs/2610.10203\nin preparation")
+    text = (out / "tasks" / "fixture_task" / "README.md").read_text()
+    assert "## Paper or preprint\n\nhttps://arxiv.org/abs/2610.10203\nin preparation\n" in text
+    assert text.index("## Notes") < text.index("## Paper or preprint")
+
+
 def test_hf_readme_does_not_override_ours(tmp_path, fake_hf):
     hf_file(fake_hf, "README.md").write_text("from the submitter")
     _, out = run_review(tmp_path)

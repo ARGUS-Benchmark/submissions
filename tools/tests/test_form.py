@@ -172,3 +172,32 @@ def test_issue_template_labels_match_the_parser():
     labels = re.findall(r"^      label: (.+)$", text, flags=re.M)
     assert [form._key(l) for l in labels] == form.FIELDS + [form.AGREEMENT]
     assert set(form.REQUIRED) | set(form.OPTIONAL) == set(form.FIELDS)
+
+
+# ---- Authors: @usernames ----
+
+@pytest.mark.parametrize("text,expected", [
+    ("Jane Doe, Tel Aviv University, @janedoe", ["janedoe"]),
+    ("Jane Doe, TAU, @janedoe\nJohn Roe, MIT\nAda L, ETH, @Ada-L", ["janedoe", "Ada-L"]),
+    ("Jane Doe, TAU, jane@tau.ac.il", []),                                    # an email is not a username
+    ("Jane Doe, TAU, jane.doe+x@tau.ac.il, @janedoe", ["janedoe"]),
+    ("Jane Doe, TAU, @janedoe.", ["janedoe"]),
+    ("Jane Doe (TAU) (@janedoe), John Roe (@JANEDOE)", ["janedoe"]),            # no duplicates, case-insensitive
+    ("Jane Doe, TAU, @jane--doe", []),                                         # not a valid username
+    ("Jane Doe, TAU, @" + "a" * 40, []),                                       # too long
+    ("Jane Doe, TAU, @janedoe.com", []),                                       # a domain
+    ("", []), (None, []),
+])
+def test_author_usernames(text, expected):
+    assert form.author_usernames(text) == expected
+
+
+def test_author_entries_have_the_name_from_the_line():
+    t = "Jane Doe, Tel Aviv University, @janedoe\n@solo\nA B and C D, Uni, @ab, @cd"
+    assert form.author_entries(t) == [("janedoe", "Jane Doe"), ("solo", None), ("ab", None), ("cd", None)]
+
+
+def test_paper_field_is_optional_and_after_notes():
+    assert "Paper or preprint" in form.OPTIONAL and form.FIELDS[-2:] == ["Notes", "Paper or preprint"]
+    f = form.parse(issue_body(Paper_or_preprint="https://arxiv.org/abs/2610.10203"))
+    assert f["Paper or preprint"] == "https://arxiv.org/abs/2610.10203" and form.missing(f) == []

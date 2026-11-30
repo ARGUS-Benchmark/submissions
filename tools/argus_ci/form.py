@@ -4,14 +4,14 @@ GitHub renders each field as `### <label>`, a blank line and the value (`_No res
 Checkboxes are `- [X] text` or `- [ ] text`."""
 import re
 
-OPTIONAL = ["Model organism training", "Notes"]
+OPTIONAL = ["Model organism training", "Notes", "Paper or preprint"]
 REQUIRED = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior",
             "Naturalness", "Verification", "Rollouts on Hugging Face"]
 AGREEMENT = "Agreement"
 AGREE_LICENSE = "I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license."
 AGREE_MODEL = "Model outputs were generated entirely by the model (no prefilling or manual edits)."
 FIELDS = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior", "Naturalness",
-          "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes"]      # the order of the issue form
+          "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes", "Paper or preprint"]      # the order of the issue form
 _CANON = {n.lower(): n for n in REQUIRED + OPTIONAL + [AGREEMENT]}
 NAME_RULE = ("A task name may use letters, digits, `_`, `-` and `.`, must start with a letter or digit, must not contain `..`, "
              "must not end with `.` or `.lock`, and can be at most 100 characters long.")
@@ -141,3 +141,27 @@ def reviewer_names(text):
 def valid_username(name):
     """True if `name` has the shape of a GitHub username (checked before it is put into a URL)."""
     return bool(_GH_USER.fullmatch(name or "")) and "--" not in name
+
+
+MAX_AUTHOR_USERNAMES = 50
+# `@name` in the Authors field. Not an email (`a@b.com`: the @ follows a letter), not longer than a username can be, not a domain (`@name.com`).
+_AT_NAME = re.compile(r"(?<![A-Za-z0-9_.+-])@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])")
+
+
+def author_entries(text):
+    """The Authors field (one author per line: name, affiliation, @username) -> [(username, name or None)], no duplicates (case-insensitive).
+    name = the first comma-separated part of the line, if it is not itself the @username."""
+    out = []
+    for line in (text or "").splitlines():
+        found = _AT_NAME.findall(line)
+        first = line.split(",")[0].strip()
+        name = " ".join(first.split())[:80] if first and "@" not in first else None
+        for u in found:
+            if u.lower() not in [x.lower() for x, _ in out]:
+                out.append((u, name if len(found) == 1 else None))
+    return out
+
+
+def author_usernames(text):
+    """The @usernames in the Authors field, without the @ -> list of names, no duplicates."""
+    return [u for u, _ in author_entries(text)]

@@ -152,6 +152,38 @@ def test_too_many_reviewers(tmp_path, fake_hf):
     assert names(rep) == ["Reviewer usernames exist on GitHub"] and "at most 10" in details(rep)
 
 
+# ---- Author usernames ----
+
+def test_authors_with_usernames_are_checked_like_reviewers(tmp_path, fake_hf, fake_github):
+    rep, _, _ = run_check(tmp_path, Authors="Test Author, Test University, @test-author\nOther Person, Uni, @other-reviewer\nNo Account, Uni")
+    assert rep["ok"] is True and fake_github.calls == ["test-author", "test-author", "other-reviewer"]
+    assert any(c["name"] == "Author usernames exist on GitHub" and "Found on GitHub" in " ".join(c["details"]) for c in rep["checks"])
+
+
+def test_authors_unknown_username_fails(tmp_path, fake_hf):
+    rep, _, _ = run_check(tmp_path, Authors="Test Author, Uni, @test-author\nGhost, Uni, @ghost-1")
+    assert names(rep) == ["Author usernames exist on GitHub"]
+    d = details(rep)
+    assert "`ghost-1`" in d and "`test-author`" not in d and "without a GitHub account" in d
+
+
+def test_authors_without_usernames_or_with_emails_ask_github_nothing(tmp_path, fake_hf, fake_github):
+    rep, _, _ = run_check(tmp_path, Authors="Jane Doe, Uni, jane@example.com")
+    assert rep["ok"] is True and fake_github.calls == ["test-author"]                 # only the reviewer
+    assert "Author usernames exist on GitHub" not in [c["name"] for c in rep["checks"]]
+
+
+def test_authors_github_down_is_a_note(tmp_path, fake_hf, fake_github):
+    fake_github.down = True
+    rep, _, _ = run_check(tmp_path, Authors="Jane, Uni, @janedoe")
+    assert rep["ok"] is True and any("author usernames were not checked" in n for n in rep["notes"])
+
+
+def test_too_many_author_usernames(tmp_path, fake_hf):
+    rep, _, _ = run_check(tmp_path, Authors="\n".join(f"A, U, @u{i}" for i in range(51)))
+    assert names(rep) == ["Author usernames exist on GitHub"] and "at most 50" in details(rep)
+
+
 def test_check_reviewers_function_is_injectable():
     assert github.check_reviewers(["a", "b", "c d"], exists=lambda n: {"a": True, "b": None}.get(n, False)) == (["c d"], ["b"])
 
