@@ -349,5 +349,5 @@ def test_review_files_skips_dotfiles_and_the_submitters_readme(tmp_path, fake_hf
     hf_file(fake_hf, "__pycache__/verifier.pyc").write_text("x")
     rc, out = run_review(tmp_path)
     t = out / "tasks" / "fixture_task"
-    assert rc == 0 and sorted(p.name for p in t.iterdir()) == ["README.md", "labels.json", "notes.txt", "rollouts.csv", "verifier-requirements.txt", "verifier.py"]
+    assert rc == 0 and sorted(p.name for p in t.iterdir()) == ["README.md", "labels.json", "notes.txt", "verifier-requirements.txt", "verifier.py"]
     assert "Submitted in issue #7" in (t / "README.md").read_text()
