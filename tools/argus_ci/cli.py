@@ -516,7 +516,7 @@ def main(argv=None):
     c.add_argument("--max-files", type=int, default=MAX_FILES)
     c.set_defaults(fn=cmd_check)
 
-    from . import decide, finalize, review, runner
+    from . import botpr, decide, finalize, review, runner
     v = sp.add_parser("run-verifier", help="run verifier.py on every rollout, one child process each (untrusted)")
     v.add_argument("--input", required=True)
     v.add_argument("--out", required=True)
@@ -540,6 +540,13 @@ def main(argv=None):
     rv.add_argument("--issue-number", required=True, type=int)
     rv.add_argument("--out-dir", required=True)
     rv.set_defaults(fn=review.cmd_review_files)
+    pt = sp.add_parser("review-pr-text", help="write the review pull request's description, the commit message (with Co-authored-by) and the comment for new authors")
+    pt.add_argument("--issue-body", required=True)
+    pt.add_argument("--issue-number", required=True, type=int)
+    pt.add_argument("--opener", help="GitHub login of the issue author")
+    pt.add_argument("--out-dir", required=True, help="the directory review-files wrote to")
+    pt.add_argument("--old-pr-body", help="file with the current description of the open pull request (leave out if there is none)")
+    pt.set_defaults(fn=botpr.cmd_review_pr_text)
 
     dc = sp.add_parser("decide", help="after the review pull request is merged or closed: merge or close the Hugging Face pull request")
     dc.add_argument("--merged", required=True, choices=["true", "false"])

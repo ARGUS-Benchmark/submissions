@@ -169,8 +169,9 @@ def write_body(tmp_path, **over):
 
 class FakeGithub:
     def __init__(self):
-        self.users = {"test-author", "other-reviewer"}
+        self.users = {"test-author", "other-reviewer", "third-one"}
         self.names = {"test-author": "Test Author"}                # profile display names
+        self.ids = {"test-author": 1001, "other-reviewer": 2002, "third-one": 3003}
         self.down = False
         self.calls = []
 
@@ -181,6 +182,9 @@ class FakeGithub:
             github.DISPLAY_NAMES[name.lower()] = self.names[name]
         return None if self.down else name in self.users
 
+    def user_id(self, name, token=None):
+        return None if self.down or name not in self.users else self.ids.get(name)
+
 
 @pytest.fixture(autouse=True)
 def fake_github(monkeypatch):
@@ -188,5 +192,6 @@ def fake_github(monkeypatch):
     from argus_ci import github
     fake = FakeGithub()
     monkeypatch.setattr(github, "user_exists", fake.user_exists)
+    monkeypatch.setattr(github, "user_id", fake.user_id)
     monkeypatch.setattr(github, "DISPLAY_NAMES", {})
     return fake

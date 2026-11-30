@@ -8,7 +8,8 @@ name: review-pr
 # "Allow GitHub Actions to create and approve pull requests" must be on, or `gh pr create` fails.
 #
 # This workflow checks out main and never runs submitted code: it only copies the form text and downloads a few small files
-# (labels.json, verifier.py, ...) from Hugging Face.
+# (labels.json, verifier.py, ...) from Hugging Face. Text from the issue (usernames, names) is only ever handled by argus_ci,
+# which checks its shape, and is passed on in files, never put into a shell command.
 on:
   issues:
     types: [labeled, edited]
@@ -62,11 +63,37 @@ jobs:
             exit 1
           fi
           gh api "repos/$REPO/issues/$N" --jq '.body // ""' > body.md
+          gh api "repos/$REPO/issues/$N" --jq '.user.login // ""' > opener.txt
 
       - name: Prepare the task folder
         env:
           N: ${{ github.event.issue.number || inputs.issue }}
         run: python -m argus_ci review-files --issue-body body.md --issue-number "$N" --out-dir "$RUNNER_TEMP/review"
+
+      - name: Write the pull request text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/review"
+          name=$(tr -d '[:space:]' < "$out/name.txt")
+          if ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$ ]]; then
+            echo "Unexpected task name" >&2
+            exit 1
+          fi
+          # The open pull request, if any: its description tells which authors were already mentioned.
+          open=$(gh pr list --repo "$REPO" --head "task/$name" --state open --json number --jq '.[0].number // empty')
+          echo "$open" > "$out/open.txt"
+          opener=$(tr -d '[:space:]' < opener.txt)
+          args=(--issue-body body.md --issue-number "$N" --opener "$opener" --out-dir "$out")
+          if [ -n "$open" ]; then
+            gh pr view "$open" --repo "$REPO" --json body --jq '.body // ""' > "$out/old_pr_body.md"
+            args+=(--old-pr-body "$out/old_pr_body.md")
+          fi
+          # Writes pr_body.md, commit_message.txt (with Co-authored-by lines) and, for an open pull request that gets new authors, announce.md.
+          python -m argus_ci review-pr-text "${args[@]}"
 
       - name: Update the branch and the pull request
         env:
@@ -93,22 +120,23 @@ jobs:
             echo "tasks/$name is already on main. Nothing to do."
             exit 0
           fi
-          git commit -q -m "Task $name from #$N (HF $sha)"
+          git commit -q -F "$out/commit_message.txt"
           git push --force origin "task/$name"
           head=$(git rev-parse HEAD)
-          open=$(gh pr list --repo "$REPO" --head "task/$name" --state open --json number --jq '.[0].number // empty')
-          # The description shows the whole form (the same text as tasks/<name>/README.md), so reviewers read it first.
-          {
-            printf '%s\n\n' "Task \`$name\`, submitted in #$N. Data: https://huggingface.co/datasets/argus-benchmark/submissions/tree/$sha/$name"
-            printf '%s\n\n' "Reviewers: comment here, or on the lines of the files in this pull request. The submitter updates it by editing issue #$N (do not push to this branch: it is rewritten from the issue)."
-            printf '%s\n\n' "---"
-            tail -n +4 "tasks/$name/README.md" | head -c 60000
-            printf '\n\n%s\n' "Closes #$N"
-          } > "$RUNNER_TEMP/pr_body.md"
+          open=$(tr -d '[:space:]' < "$out/open.txt")
+          if [ -n "$open" ] && ! [[ "$open" =~ ^[0-9]+$ ]]; then
+            echo "Unexpected pull request number" >&2
+            exit 1
+          fi
           if [ -z "$open" ]; then
-            gh pr create --repo "$REPO" --base main --head "task/$name" --title "Task: $name" --body-file "$RUNNER_TEMP/pr_body.md"
+            gh pr create --repo "$REPO" --base main --head "task/$name" --title "Task: $name" --body-file "$out/pr_body.md"
           else
-            gh pr edit "$open" --repo "$REPO" --body-file "$RUNNER_TEMP/pr_body.md"
+            # GitHub only notifies people mentioned when a pull request is created, so authors added later get a comment.
+            # Comment first: if the edit fails, the next run announces them again.
+            if [ -s "$out/announce.md" ]; then
+              gh pr comment "$open" --repo "$REPO" --body-file "$out/announce.md"
+            fi
+            gh pr edit "$open" --repo "$REPO" --body-file "$out/pr_body.md"
           fi
           passed=$(gh issue view "$N" --repo "$REPO" --json labels --jq '[.labels[].name] | index("checks passed") != null')
           if [ "$passed" = "true" ]; then
