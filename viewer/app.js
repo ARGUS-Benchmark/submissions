@@ -1,4 +1,4 @@
-import { parseHfSpec, treeUrl, labelsUrl, rolloutUrl, nextLink, rolloutFiles, parseLabels, parseJsonl, steps, contentText, modelsSummary, safeStringify, label, otherFields, annotationProblem, isObj } from "./rollout.js";
+import { parseHfSpec, treeUrl, labelsUrl, rolloutUrl, nextLink, rolloutFiles, parseLabels, parseJsonl, steps, contentText, modelsSummary, agentParent, safeStringify, label, otherFields, annotationProblem, isObj } from "./rollout.js";
 
 // All data is put into the page with textContent only; never innerHTML.
 const PAGE = 50;
@@ -119,13 +119,19 @@ function renderOutput(out) {
   return box;
 }
 
-const CALL_SHOWN = ["t", "model", "messages", "tools", "sampling", "output", "finish_reason", "env_state", "stream", "source", "annotations"];
+const CALL_SHOWN = ["t", "model", "messages", "tools", "sampling", "output", "agent", "finish_reason", "env_state", "stream", "source", "annotations"];
 
-function renderStep(s, call) {
+function renderStep(s, call, header) {
   const sec = el("section", "step");
   sec.id = "step-" + (s.index + 1);
   const head = el("div", "step-head");
   head.append(el("span", "num", "Step " + (s.index + 1)));
+  if (s.agent) {
+    const parent = agentParent(header, s.agent);
+    const b = el("span", "badge agent", parent ? `${s.agent} (parent: ${parent})` : s.agent);
+    b.title = "the agent that made this call";
+    head.append(b);
+  }
   if (s.model) head.append(el("span", "badge model", s.model));
   if (s.finish_reason) head.append(el("span", "badge" + (s.finish_reason === "length" ? " warn" : ""), s.finish_reason));
   if (s.annotations.length) head.append(el("span", "badge warn", "annotated"));
@@ -209,7 +215,7 @@ function revealStep(i) {
 
 function safeStep(i) {
   try {
-    return renderStep(state.list[i], state.rollout.calls[i]);
+    return renderStep(state.list[i], state.rollout.calls[i], state.rollout.header);
   } catch {
     const sec = el("section", "step", `Step ${i + 1} could not be displayed.`);
     sec.id = "step-" + (i + 1);
@@ -253,6 +259,7 @@ function renderTop(rollout, list, source) {
   };
   item("Rollout", h.rollout_id || source);
   item("Steps", list.length);
+  if (isObj(h.agents) || rollout.calls.some((c) => c.agent != null)) item("Agents", new Set([...Object.keys(isObj(h.agents) ? h.agents : {}), ...rollout.calls.map((c) => label(c.agent)).filter((a) => a !== null)]).size);
   item("Library", h.library);
   for (const m of modelsSummary(h, seen)) {
     const bits = [m.revision != null && label(m.revision), m.dtype != null && label(m.dtype), m.quantization != null && m.quantization !== "none" && label(m.quantization)].filter(Boolean).join(", ");

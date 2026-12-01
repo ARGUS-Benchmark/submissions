@@ -119,12 +119,28 @@ export function parseJsonl(text) {
     const seen = new Set(calls.map((c) => label(c.model)).filter((m) => m !== null));
     for (const m of seen) if (!(m in header.models)) warnings.push(`Model ${m} is used in the calls but not declared in the header's models.`);
   }
+  if (isObj(header.agents)) {
+    const seen = new Set(calls.map((c) => label(c.agent)).filter((a) => a !== null));
+    for (const a of seen) if (!(a in header.agents)) warnings.push(`Agent ${a} is used in the calls but not declared in the header's agents.`);
+  }
   return { header, calls, end, annotations, errors, warnings };
 }
 
-// Later header lines override earlier ones; `models` entries are merged per model. Disagreements are recorded in `conflicts`.
+// Later header lines override earlier ones; `models` entries are merged per model, `agents` per agent (and per key inside an agent).
+// Disagreements are recorded in `conflicts`.
 function mergeHeader(header, h, conflicts) {
   for (const k of Object.keys(h)) {
+    if (k === "agents" && isObj(h.agents) && isObj(header.agents)) {
+      for (const a of Object.keys(h.agents)) {
+        if (a in header.agents && isObj(header.agents[a]) && isObj(h.agents[a])) {
+          for (const f of Object.keys(h.agents[a])) {
+            if (f in header.agents[a] && !sameJson(header.agents[a][f], h.agents[a][f])) conflicts.add(`agents.${a}.${f}`);
+          }
+          header.agents[a] = Object.assign(Object.create(null), header.agents[a], h.agents[a]);
+        } else header.agents[a] = h.agents[a];
+      }
+      continue;
+    }
     if (k === "models" && isObj(h.models) && isObj(header.models)) {
       for (const m of Object.keys(h.models)) {
         if (m in header.models && !sameJson(header.models[m], h.models[m])) conflicts.add(`models.${m}`);
@@ -132,7 +148,7 @@ function mergeHeader(header, h, conflicts) {
       }
     } else {
       if (k in header && !sameJson(header[k], h[k])) conflicts.add(k);
-      header[k] = k === "models" && isObj(h.models) ? Object.assign(Object.create(null), h.models) : h[k];
+      header[k] = (k === "models" || k === "agents") && isObj(h[k]) ? Object.assign(Object.create(null), h[k]) : h[k];
     }
   }
 }
@@ -186,6 +202,7 @@ export function steps(calls) {
     result.push({
       index,
       model: label(c.model),
+      agent: label(c.agent),
       newMessages,
       fullMessageCount: msgs.length,
       newContext,
@@ -208,6 +225,12 @@ export function otherFields(x, shown) {
   let any = false;
   for (const k of Object.keys(x)) if (!shown.includes(k)) { rest[k] = x[k]; any = true; }
   return any ? rest : null;
+}
+
+/** The parent of agent `name` as declared in the header's `agents`, or null. */
+export function agentParent(header, name) {
+  const a = isObj(header?.agents) && name != null ? header.agents[name] : null;
+  return isObj(a) ? label(a.parent) : null;
 }
 
 const RUN_FIELDS = ["revision", "dtype", "quantization", "chat_template"];

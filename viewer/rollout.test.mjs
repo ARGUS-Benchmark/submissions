@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseHfSpec, validTaskName, treeUrl, labelsUrl, rolloutUrl, nextLink, rolloutFiles, parseLabels, parseJsonl, steps, contentText, modelsSummary, safeStringify, canonical, annotationProblem, otherFields, label, TOO_DEEP } from "./rollout.js";
+import { parseHfSpec, validTaskName, treeUrl, labelsUrl, rolloutUrl, nextLink, rolloutFiles, parseLabels, parseJsonl, steps, contentText, modelsSummary, agentParent, safeStringify, canonical, annotationProblem, otherFields, label, TOO_DEEP } from "./rollout.js";
 
 const L = (...objs) => objs.map((o) => JSON.stringify(o)).join("\n") + "\n";
 const sys = { role: "system", content: "sys" };
@@ -344,4 +344,76 @@ test("parseLabels keeps only booleans and survives bad input", () => {
   assert.deepEqual([...parseLabels('{"a.jsonl": true, "b.jsonl": false, "c.jsonl": "true", "d.jsonl": 1}')], [["a.jsonl", true], ["b.jsonl", false]]);
   for (const bad of ["", "{oops", "[]", "null", "5"]) assert.equal(parseLabels(bad).size, 0, bad);
   assert.equal(parseLabels('{"__proto__": true}').get("__proto__"), true);
+});
+
+// ---- agents ----
+const rec = (agent, text) => ({ model: "m", ...(agent === undefined ? {} : { agent }), messages: [sys, usr], output: { content: text } });
+
+test("agents: each step carries its agent, untagged calls have none", () => {
+  const r = parseJsonl(L({ header: { agents: { planner: { model: "m" }, worker: { model: "m", parent: "planner" } } } }, rec("planner", "a"), rec("worker", "b"), rec(undefined, "c"), rec(null, "d")));
+  assert.deepEqual(steps(r.calls).map((s) => s.agent), ["planner", "worker", null, null]);
+  assert.equal(agentParent(r.header, "worker"), "planner");
+  assert.equal(agentParent(r.header, "planner"), null);
+  assert.equal(agentParent(r.header, "ghost"), null);
+  assert.equal(agentParent({}, "worker"), null);
+});
+
+test("agents: untagged files render as before (no agent, no warnings)", () => {
+  const r = parseJsonl(agent3());
+  assert.deepEqual(r.warnings, []);
+  assert.ok(steps(r.calls).every((s) => s.agent === null));
+  assert.equal(r.header.agents, undefined);
+});
+
+test("agents: header lines merge per agent and per key, a later line may declare an agent after its records", () => {
+  const r = parseJsonl(L(
+    { header: { rollout_id: "x", agents: { planner: { model: "m", role: "plan" } } } },
+    rec("planner", "a"), rec("worker", "b"),
+    { header: { agents: { worker: { model: "m", parent: "planner" }, planner: { parent: "root" } } } },
+    { header: { agents: { root: {} } } },
+  ));
+  assert.deepEqual(Object.keys(r.header.agents), ["planner", "worker", "root"]);
+  assert.deepEqual({ ...r.header.agents.planner }, { model: "m", role: "plan", parent: "root" });
+  assert.equal(agentParent(r.header, "worker"), "planner");
+  assert.deepEqual(r.warnings, []);                       // declared later: fine
+  assert.equal(Object.getPrototypeOf(r.header.agents), null);
+});
+
+test("agents: warnings for an undeclared agent and for disagreeing header lines", () => {
+  let r = parseJsonl(L({ header: { agents: { a: {} } } }, rec("a", "x"), rec("ghost", "y")));
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /Agent ghost/);
+  r = parseJsonl(L({ header: { agents: { a: { parent: "p" } } } }, { header: { agents: { a: { parent: "q" } } } }));
+  assert.match(r.warnings[0], /agents\.a\.parent/);
+  // no header agents: nothing to compare with, like models
+  assert.deepEqual(parseJsonl(L(rec("a", "x"))).warnings, []);
+});
+
+test("agents: odd values never throw", () => {
+  const r = parseJsonl(L({ header: { agents: { a: "not an object", __proto__: { x: 1 } } } }, { header: { agents: { a: { parent: "z" }, b: 5 } } }, rec(7, "x"), rec({ n: 1 }, "y")));
+  const s = steps(r.calls);
+  assert.equal(s[0].agent, "7");
+  assert.equal(s[1].agent, '{"n":1}');
+  assert.equal(agentParent(r.header, "b"), null);
+  assert.equal(agentParent(r.header, "__proto__"), null);
+  assert.equal(Object.getPrototypeOf(r.header.agents), null);
+});
+
+test("agents: prefix diff still works per call when agents interleave", () => {
+  const a1 = [sys, usr];
+  const t = L(
+    { model: "m", agent: "planner", messages: a1, output: { content: "go" } },
+    { model: "m", agent: "worker", messages: [sys, { role: "user", content: "other task" }], output: { content: "w" } },
+    { model: "m", agent: "planner", messages: [...a1, { role: "assistant", content: "go" }, { role: "user", content: "next" }], output: { content: "p2" } },
+  );
+  const s = steps(parseJsonl(t).calls);
+  assert.deepEqual(s.map((x) => x.newContext), [false, true, true]);            // the worker's context is a different thread: shown in full
+  assert.deepEqual(s.map((x) => x.agent), ["planner", "worker", "planner"]);
+});
+
+test("agents: the sample with agents is read without errors", () => {
+  const r = parseJsonl(readFileSync(new URL("./samples/multi-agent.jsonl", import.meta.url), "utf8"));
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.warnings, []);
+  assert.deepEqual(new Set(steps(r.calls).map((s) => s.agent)), new Set(["planner", "worker"]));
 });
