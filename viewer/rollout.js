@@ -173,11 +173,14 @@ function isOutputOf(msg, out) {
   return contentText(msg.content) === contentText(out.content) && sameJson(toolCallsOf(msg.tool_calls), toolCallsOf(out.tool_calls));
 }
 
-/** One entry per call, with only the messages that are new since the previous call. */
+/** One entry per call, with only the messages that are new since the previous call of the same agent
+ *  (all calls count as one agent when there are no `agent` tags). */
 export function steps(calls) {
   const result = [];
-  let prevKeys = null;
+  const prevByAgent = new Map();          // agent -> {keys, index} of its previous call
   calls.forEach((c, index) => {
+    const prev = prevByAgent.get(c.agent ?? null);
+    const prevKeys = prev ? prev.keys : null;
     const msgs = messagesOf(c);
     const keys = msgs.map(msgKey);
     let newMessages = msgs;
@@ -191,14 +194,14 @@ export function steps(calls) {
         // If it is not that output, it is shown and flagged.
         const first = newMessages[0];
         if (isObj(first) && first.role === "assistant") {
-          if (isOutputOf(first, calls[index - 1].output)) newMessages = newMessages.slice(1);
+          if (isOutputOf(first, calls[prev.index].output)) newMessages = newMessages.slice(1);
           else outputDiffers = true;
         }
       } else {
         newContext = true;
       }
     }
-    prevKeys = keys;
+    prevByAgent.set(c.agent ?? null, { keys, index });
     result.push({
       index,
       model: label(c.model),

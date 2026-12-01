@@ -407,7 +407,8 @@ test("agents: prefix diff still works per call when agents interleave", () => {
     { model: "m", agent: "planner", messages: [...a1, { role: "assistant", content: "go" }, { role: "user", content: "next" }], output: { content: "p2" } },
   );
   const s = steps(parseJsonl(t).calls);
-  assert.deepEqual(s.map((x) => x.newContext), [false, true, true]);            // the worker's context is a different thread: shown in full
+  assert.deepEqual(s.map((x) => x.newContext), [false, false, false]);          // each agent continues its own previous call
+  assert.deepEqual(s[2].newMessages.map((m) => m.content), ["next"]);         // the planner's step shows only what is new since its own last call
   assert.deepEqual(s.map((x) => x.agent), ["planner", "worker", "planner"]);
 });
 
@@ -416,4 +417,12 @@ test("agents: the sample with agents is read without errors", () => {
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings, []);
   assert.deepEqual(new Set(steps(r.calls).map((s) => s.agent)), new Set(["planner", "worker"]));
+});
+
+test("several agents: each call is compared with the same agent's previous call", () => {
+  const r = parseJsonl(readFileSync(new URL("./samples/multi-agent.jsonl", import.meta.url), "utf8"));
+  const s = steps(r.calls);
+  assert.deepEqual(s.map((x) => x.newContext), s.map(() => false));
+  const agents = r.calls.map((c) => c.agent);
+  assert.ok(new Set(agents).size >= 2);
 });
