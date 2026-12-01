@@ -15,13 +15,13 @@ def run_review(tmp_path, number=7, **over):
 
 
 def test_review_files_writes_readme_code_and_name_sha(tmp_path, fake_hf):
-    hf_file(fake_hf, "verifier_config.json").write_text('{"model": "m", "revision": "' + "c" * 40 + '"}')
+    hf_file(fake_hf, "helper.py").write_text("X = 1\n")
     hf_file(fake_hf, "artifacts").mkdir()
     hf_file(fake_hf, "artifacts/big.bin").write_text("data")
     rc, out = run_review(tmp_path)
     assert rc == 0
     t = out / "tasks" / "fixture_task"
-    assert sorted(p.name for p in t.iterdir()) == ["README.md", "labels.json", "verifier-requirements.txt", "verifier.py", "verifier_config.json"]
+    assert sorted(p.name for p in t.iterdir()) == ["README.md", "helper.py", "labels.json", "verifier-requirements.txt", "verifier.py"]
     assert (out / "name.txt").read_text().strip() == "fixture_task" and (out / "sha.txt").read_text().strip() == OTHER_SHA
     assert not (t / "rollouts").exists() and not (t / "artifacts").exists()
     assert not any(c[0] == "download" and ("rollouts/" in c[1] or "artifacts/" in c[1]) for c in fake_hf.calls)

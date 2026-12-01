@@ -334,14 +334,6 @@ def test_two_different_links_note_the_one_that_is_used(tmp_path, fake_hf):
     assert "Only the first link" not in notes(rep)
 
 
-def test_short_revision_in_verifier_config_fails(tmp_path, fake_hf):
-    hf_file(fake_hf, "verifier_config.json").write_text(json.dumps({"model": "Qwen/Qwen3-1.7B", "revision": "abc123"}))
-    rep, md, _ = run_check(tmp_path)
-    assert names(rep) == ["Submission is complete and well-formed"]
-    assert details(rep).startswith("The revision in verifier_config.json `abc123` is not a full 40-character commit hash")
-    assert "revision should be the full" not in notes(rep)
-
-
 def test_review_files_skips_dotfiles_and_the_submitters_readme(tmp_path, fake_hf):
     for n in (".DS_Store", "README.md", "notes.txt"):
         hf_file(fake_hf, n).write_text("x")

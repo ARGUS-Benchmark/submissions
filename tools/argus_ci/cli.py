@@ -89,7 +89,7 @@ def _download(ref, sha, files, dest, max_bytes, max_files=MAX_FILES):
 
 
 def _code_files(files, path):
-    """Files directly inside <path>/ (code, labels, config): not rollouts/ or artifacts/ and not in a subfolder."""
+    """Files directly inside <path>/ (code, labels): not rollouts/ or artifacts/ and not in a subfolder."""
     pre = path.rstrip("/") + "/"
     return sorted(p for p, _ in files if p.startswith(pre) and "/" not in p[len(pre):])
 
@@ -332,18 +332,6 @@ def _check_upload(res, ref, name):
     res.passed(UPLOAD_ONLY)
 
 
-def _config_revision_problem(joined):
-    """verifier_config.json must name its revision as a full 40-character hash (argus-utils only warns). None if fine or if the file is unreadable
-    (check_submission reports that)."""
-    try:
-        cfg = json.loads((Path(joined) / "verifier_config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return None
-    if isinstance(cfg, dict) and cfg.get("revision"):
-        return hf.revision_problem(str(cfg["revision"]), "The revision in verifier_config.json")
-    return None
-
-
 def _check_form(res, fields):
     problems = [f"Missing or empty: {m}. Edit the issue and fill in {m}." for m in form.missing(fields)]
     if not form.agreement_ok(fields.get(form.AGREEMENT, "")):
@@ -456,13 +444,9 @@ def _check_steps(res, args):
     except Exception as e:            # whatever the submitter's files do to the checker is a problem with the files
         res.fail("Submission is complete and well-formed", [f"The files could not be read: {type(e).__name__}: {str(e)[:300]}. "
                                                            "Check that every file in the submission is well-formed."])
-    warnings = [w for w in warnings if not w.startswith("verifier_config.json: revision should be")]
     for w in warnings:
         res.note(w)
     res.d["verifier_uses_llm"] = bool(info.get("verifier_uses_llm"))
-    why = _config_revision_problem(joined)
-    if why:
-        problems = list(problems) + [why]
     if problems:
         res.fail("Submission is complete and well-formed", [f"{p}" for p in problems])
     res.passed("Submission is complete and well-formed")
