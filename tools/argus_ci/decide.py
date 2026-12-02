@@ -1,6 +1,7 @@
 """decide: what happens on Hugging Face when a maintainer merges or closes the review pull request on GitHub.
 
-Merged -> check the Hugging Face pull request once more, then merge it. Closed without merge -> close the Hugging Face pull request.
+Merged -> check the Hugging Face pull request once more (it must still be at the commit the review pull request was made from, which is
+the commit the check ran on), then merge it. Closed without merge -> close the Hugging Face pull request.
 Runs in decide.yml with the Hugging Face token. It reads the issue body, the review pull request body and tasks/<name>/README.md from main
 as data, and never runs submitted code. Anything that does not check out is reported in a comment and the exit code is 1: nothing is merged on a doubt."""
 import re
@@ -64,7 +65,7 @@ def _hf_pr_of(issue_fields, name):
         raise Problem("The link in \"Rollouts on Hugging Face\" is not a Hugging Face pull request link.") from None
     n = hf.pr_number(ref)
     if n is None:
-        raise Problem("The link in \"Rollouts on Hugging Face\" points to a folder at a revision, not to a Hugging Face pull request "
+        raise Problem("The link in \"Rollouts on Hugging Face\" is not a Hugging Face pull request "
                       "(.../discussions/N), so there is nothing to merge automatically.")
     return n
 
@@ -90,8 +91,8 @@ def accept(name, hf_pr, pin_sha, repo, pr):
     except (hf.LinkError, hf.HFUnavailable) as e:
         raise Problem(f"The head of Hugging Face pull request #{hf_pr} could not be read: {e}") from e
     if head != pin_sha:
-        raise Problem(f"The Hugging Face pull request #{hf_pr} changed after it was checked and reviewed (reviewed commit `{pin_sha}`, now `{head}`). "
-                      "Ask the submitter to edit the issue so it is checked again, or merge it by hand after looking at what changed.")
+        raise Problem(f"The Hugging Face pull request #{hf_pr} changed after the commit that was checked and reviewed (reviewed `{pin_sha}`, now `{head}`), "
+                      "so it was not merged. Ask the submitter to edit the issue so it is checked again and review again, or merge it by hand after looking at what changed.")
     try:
         paths = hf.changed_paths(details)
     except hf.DiffUnavailable as e:
@@ -118,7 +119,7 @@ def reject(name, hf_pr, repo, pr):
     gh_link, _ = _links(repo, pr, name)
     base = f"The review pull request {gh_link} was closed without merging, so the task was not accepted."
     if hf_pr is None:
-        return base + " The issue does not link a Hugging Face pull request, so nothing was closed on Hugging Face. The issue stays open."
+        return base + " The issue does not link a Hugging Face pull request, so nothing was closed on Hugging Face. The issue is closed as rejected."
     try:
         details = hf.pr_details(hf_pr)
         status = getattr(details, "status", None)
@@ -130,7 +131,7 @@ def reject(name, hf_pr, repo, pr):
     except Exception as e:
         raise Problem(f"The review pull request was closed without merging, but the Hugging Face pull request #{hf_pr} could not be closed "
                       f"({type(e).__name__}: {report.san(str(e), 200)}). Close it by hand: {HF_BASE}/discussions/{hf_pr}") from e
-    return base + " " + done + " The issue stays open."
+    return base + " " + done + " The issue is closed as rejected."
 
 
 def decide(merged, name, issue, pr, issue_body, readme, repo):

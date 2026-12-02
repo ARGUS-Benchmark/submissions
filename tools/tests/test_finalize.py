@@ -29,11 +29,11 @@ def good_report(tmp_path, fake_hf):
 
 def assert_safe(md):
     """Only our own heading, one marker, no live HTML, no mentions, no links built from submitter text."""
-    assert md.startswith(MARKER + "\n") and md.count("<!--") == 1
+    assert md.startswith(MARKER + "\n") and md.count("<!--") == 1 + md.count("<!-- argus-ci-sha: ")   # the marker, and ours with the checked commit
     assert [l for l in md.splitlines() if l.startswith("#")] == [l for l in md.splitlines() if l.startswith("## ARGUS submission check")]
     assert md.count("<details>") == md.count("</details>") 
     for m in re.finditer(r"(?<!\\)<", md):                          # every live "<" is one of ours
-        assert md[m.start():].startswith(("<!-- argus-ci-report -->", "<details>", "<summary>Rollouts (", "</summary>", "</details>")), md[m.start():][:40]
+        assert md[m.start():].startswith(("<!-- argus-ci-report -->", "<!-- argus-ci-sha: ", "<details>", "<summary>Rollouts (", "</summary>", "</details>")), md[m.start():][:40]
     assert not re.search(r"@(?!‍)\w", md)
     assert "](javascript" not in md and "](http" not in md.replace("[view](https://argus-benchmark.github.io", "")
 
@@ -69,7 +69,7 @@ def test_verifier_cannot_forge_a_pass_for_wrong_labels(tmp_path, good_report):
 def test_llm_verifier_needs_no_verdicts(tmp_path, good_report):
     good_report.update(verifier_uses_llm=True, verifier_should_run=False)
     md, state, desc = fin(tmp_path, good_report, None)
-    assert state == "success" and "maintainer" in desc
+    assert state == "pending" and "LLM judge" in desc
 
 
 def test_failed_check_is_rendered_without_verdicts(tmp_path, good_report):

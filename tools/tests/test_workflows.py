@@ -1,0 +1,236 @@
+"""The workflows: structure (permissions, secrets, triggers, no event text in shell) and the label logic of their shell steps, run against a stub `gh`."""
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+WF = Path(__file__).parents[2] / ".github" / "workflows"
+LABELS = ("checks passed", "checks failed", "needs judge run")
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="jq is needed to run the workflow steps")
+
+
+def load(name):
+    return yaml.safe_load((WF / f"{name}.yml").read_text())
+
+
+def steps(wf, job):
+    return load(wf)["jobs"][job]["steps"]
+
+
+def step(wf, job, name):
+    return next(s for s in steps(wf, job) if s.get("name") == name)
+
+
+# ---- structure ----
+
+@pytest.mark.parametrize("name", ["submission", "review-pr", "decide", "tools-tests"])
+def test_workflows_parse_and_have_top_level_permissions(name):
+    wf = load(name)
+    assert "permissions" in wf and set(wf["jobs"])
+    assert wf["permissions"] in ({}, {"contents": "read"})
+
+
+def test_no_event_text_in_shell():
+    """Nothing from the event (titles, bodies, labels, branch names ...) is interpolated into a `run:` script: it goes through env."""
+    for f in WF.glob("*.yml"):
+        for job, j in yaml.safe_load(f.read_text())["jobs"].items():
+            for s in j["steps"]:
+                assert "${{" not in s.get("run", ""), (f.name, job, s.get("name"))
+
+
+def test_hf_token_only_in_decide():
+    for f in WF.glob("*.yml"):
+        assert ("HF_TOKEN" in f.read_text()) == (f.name == "decide.yml"), f.name
+    decide = load("decide")["jobs"]["decide"]["steps"]
+    assert [s["name"] for s in decide if "HF_TOKEN" in json.dumps(s)] == ["Merge or close on Hugging Face"]
+
+
+def test_verify_job_has_no_token_and_read_only_contents():
+    v = load("submission")["jobs"]["verify"]
+    assert v["permissions"] == {"contents": "read"} and "secrets." not in json.dumps(v)
+
+
+def test_submission_job_permissions_are_minimal():
+    jobs = load("submission")["jobs"]
+    assert jobs["reset"]["permissions"] == {"issues": "write"} and "actions/checkout" not in json.dumps(jobs["reset"])
+    assert jobs["check"]["permissions"] == {"contents": "read", "issues": "read"}          # reading the other open issues needs no more
+    assert jobs["check"]["needs"] == "reset"                                               # no check without the reset
+    assert set(jobs["report"]["permissions"]) == {"actions", "contents", "issues", "pull-requests", "statuses"}
+    assert jobs["report"]["permissions"]["actions"] == "write" and jobs["report"]["permissions"]["contents"] == "read"
+
+
+def test_review_pr_runs_on_the_label_or_by_hand_only():
+    wf = load("review-pr")
+    triggers = wf.get("on") or wf[True]
+    assert triggers["issues"]["types"] == ["labeled"] and "workflow_dispatch" in triggers
+    assert "edited" not in json.dumps(triggers)
+    assert wf["jobs"]["review"]["permissions"]["issues"] == "write"
+
+
+def test_the_removed_labels_are_not_mentioned_anywhere():
+    root = WF.parents[1]
+    for p in [*WF.glob("*.yml"), root / "README.md", *(Path(__file__).parents[1] / "argus_ci").glob("*.py")]:
+        text = p.read_text().lower()
+        assert "changes requested" not in text and "`duplicate`" not in text, p
+
+
+# ---- running the shell steps with a stub gh ----
+
+STUB = """#!/bin/bash
+printf '%s\\n' "$*" >> "$GH_LOG"
+case "$*" in
+  "issue view"*"--json state"*) echo "${GH_STATE:-OPEN}" ;;
+  "issue view"*"--json labels"*) echo "${GH_IN_REVIEW:-false}" ;;
+  "api --method DELETE"*)
+    if [ -n "${GH_MISSING:-}" ] && [[ "$*" == *"${GH_MISSING}"* ]]; then echo "gh: Label does not exist (HTTP 404)" >&2; exit 1; fi
+    if [ -n "${GH_BROKEN:-}" ]; then echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; fi ;;
+esac
+exit 0
+"""
+
+
+def run_step(tmp_path, script, env=None, files=None):
+    """Run a `run:` script the way GitHub does (bash -e) in tmp_path with a stub gh first on PATH. -> (returncode, [gh calls], stderr)."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    gh = bin_ / "gh"
+    gh.write_text(STUB)
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    for n, c in (files or {}).items():
+        (tmp_path / n).write_text(c)
+    (tmp_path / "script.sh").write_text(script)
+    log = tmp_path / "gh.log"
+    log.write_text("")
+    e = {"PATH": f"{bin_}:{os.environ['PATH']}", "GH_LOG": str(log), "REPO": "o/r", "GH_TOKEN": "x", "HOME": str(tmp_path), **(env or {})}
+    r = subprocess.run(["bash", "-e", str(tmp_path / "script.sh")], cwd=tmp_path, env=e, capture_output=True, text=True)
+    return r.returncode, [l for l in log.read_text().splitlines() if l], r.stderr
+
+
+@needs_jq
+def test_reset_removes_the_three_labels_first(tmp_path):
+    script = step("submission", "reset", "Remove the labels of the previous check")["run"]
+    rc, calls, _ = run_step(tmp_path, script, {"N": "12"})
+    assert rc == 0
+    assert calls == [f"api --method DELETE repos/o/r/issues/12/labels/{l.replace(' ', '%20')}" for l in LABELS]
+
+
+@needs_jq
+def test_reset_ignores_a_label_that_is_missing_but_not_other_errors(tmp_path):
+    script = step("submission", "reset", "Remove the labels of the previous check")["run"]
+    rc, calls, _ = run_step(tmp_path, script, {"N": "12", "GH_MISSING": "needs%20judge"})
+    assert rc == 0 and len(calls) == 3
+    rc, calls, err = run_step(tmp_path, script, {"N": "12", "GH_BROKEN": "1"})
+    assert rc == 1 and "403" in err
+    assert run_step(tmp_path, script, {"N": "12; rm -rf /"})[0] == 1
+
+
+def report_run(tmp_path, label, state="success", in_review="false", env=None):
+    script = step("submission", "report", "Post the comment, set the label and the status")["run"]
+    status = json.dumps({"state": state, "description": "d", "label": label})
+    return run_step(tmp_path, script, {"N": "12", "TASK": "", "GH_IN_REVIEW": in_review, **(env or {})},
+                    {"comment.md": "<!-- argus-ci-report -->\nx\n", "status.json": status})
+
+
+@needs_jq
+@pytest.mark.parametrize("label", LABELS)
+def test_report_sets_exactly_one_label(tmp_path, label):
+    rc, calls, _ = report_run(tmp_path, label)
+    assert rc == 0
+    assert f"issue edit 12 --repo o/r --add-label {label}" in calls
+    removed = [c.rsplit("/", 1)[1].replace("%20", " ") for c in calls if c.startswith("api --method DELETE")]
+    assert sorted(removed) == sorted(l for l in LABELS if l != label)
+
+
+@needs_jq
+def test_report_refuses_an_unexpected_label_or_state(tmp_path):
+    assert report_run(tmp_path, "accepted")[0] == 1
+    assert report_run(tmp_path, "checks passed", state="neutral")[0] == 1
+    assert not any("--add-label" in c for c in report_run(tmp_path, "review")[1])
+
+
+@needs_jq
+def test_report_tolerates_a_judge_label_that_does_not_exist_yet(tmp_path):
+    rc, calls, _ = report_run(tmp_path, "checks passed", env={"GH_MISSING": "needs%20judge"})
+    assert rc == 0
+
+
+@needs_jq
+@pytest.mark.parametrize("label,in_review,dispatched", [("checks passed", "true", True), ("checks passed", "false", False),
+                                                          ("needs judge run", "true", False), ("checks failed", "true", False)])
+def test_refresh_of_the_review_pull_request_only_after_a_pass_of_an_issue_in_review(tmp_path, label, in_review, dispatched):
+    script = step("submission", "report", "Refresh the review pull request")["run"]
+    rc, calls, _ = run_step(tmp_path, script, {"N": "12", "GH_IN_REVIEW": in_review}, {"status.json": json.dumps({"state": "success", "description": "d", "label": label})})
+    assert rc == 0 and ("workflow run review-pr.yml --repo o/r -f issue=12" in calls) is dispatched
+
+
+def decide_run(tmp_path, outcome, rc="0", state="OPEN"):
+    script = step("decide", "decide", "Set the labels and close the issue")["run"]
+    files = {"outcome.txt": outcome + "\n"} if outcome else {}
+    return run_step(tmp_path, script, {"N": "7", "RC": rc, "GH_STATE": state}, files)
+
+
+@needs_jq
+def test_accepted_adds_accepted_removes_review_and_closes(tmp_path):
+    rc, calls, _ = decide_run(tmp_path, "accepted")
+    assert rc == 0
+    assert calls == ["issue view 7 --repo o/r --json state --jq .state", "issue edit 7 --repo o/r --add-label accepted --remove-label review",
+                     "issue close 7 --repo o/r --reason completed"]
+
+
+@needs_jq
+def test_accepted_does_not_close_an_issue_that_closes_already(tmp_path):
+    rc, calls, _ = decide_run(tmp_path, "accepted", state="CLOSED")
+    assert rc == 0 and not any(c.startswith("issue close") for c in calls) and any("--add-label accepted" in c for c in calls)
+
+
+@needs_jq
+def test_rejected_adds_rejected_removes_review_and_checks_passed_and_closes(tmp_path):
+    rc, calls, _ = decide_run(tmp_path, "rejected")
+    assert rc == 0
+    assert "issue edit 7 --repo o/r --add-label rejected --remove-label review --remove-label checks passed" in calls
+    assert "issue close 7 --repo o/r --reason not planned" in calls
+
+
+@needs_jq
+@pytest.mark.parametrize("outcome,rc", [("problem", "0"), ("accepted", "1"), ("rejected", "1"), ("", "0"), ("accepted", "")])
+def test_a_problem_changes_no_label_and_does_not_close(tmp_path, outcome, rc):
+    code, calls, _ = decide_run(tmp_path, outcome, rc=rc)
+    assert code == 0 and not any(c.startswith(("issue edit", "issue close")) for c in calls)
+
+
+@needs_jq
+def test_decide_step_ignores_a_bad_issue_number(tmp_path):
+    script = step("decide", "decide", "Set the labels and close the issue")["run"]
+    assert run_step(tmp_path, script, {"N": "7 && x", "RC": "0"}, {"outcome.txt": "accepted\n"})[1] == []
+
+
+def test_decide_runs_the_label_step_after_the_comment_and_before_failing():
+    names = [s.get("name") for s in steps("decide", "decide")]
+    assert names.index("Comment") < names.index("Set the labels and close the issue") < names.index("Mark the run as failed if something needs a maintainer")
+
+
+def test_review_pr_comments_a_refusal_and_fails_the_run():
+    names = [s.get("name") for s in steps("review-pr", "review")]
+    assert names.index("Prepare the task folder") < names.index("Write the pull request text") < names.index("Update the branch and the pull request")
+    ref = step("review-pr", "review", "Say on the issue why the review was refused")
+    assert "'3'" in ref["if"] and "refusal.md" in ref["run"]
+    for n in ("Write the pull request text", "Update the branch and the pull request"):
+        assert "steps.files.outputs.rc == '0'" in step("review-pr", "review", n)["if"]
+    assert "'4'" in step("review-pr", "review", "Mark the run as failed if the review did not start")["if"]
+
+
+def test_every_shell_step_is_valid_bash(tmp_path):
+    for f in WF.glob("*.yml"):
+        for job, j in yaml.safe_load(f.read_text())["jobs"].items():
+            for s in j["steps"]:
+                if "run" in s:
+                    p = tmp_path / "s.sh"
+                    p.write_text(s["run"])
+                    r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
+                    assert r.returncode == 0, (f.name, job, s.get("name"), r.stderr)

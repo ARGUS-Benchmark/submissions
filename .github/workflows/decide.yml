@@ -2,9 +2,10 @@ name: decide
 
 # When a maintainer merges or closes a review pull request (branch task/<name>), this merges or closes the matching Hugging Face pull request,
 # so maintainers only ever act on GitHub.
-#   merged -> check the Hugging Face pull request once more (still open, still the commit that was reviewed, only changes <name>/), then merge it.
-#   closed without merge -> close the Hugging Face pull request. The issue stays open.
-# If anything does not check out, nothing is merged: the workflow comments on the pull request and the issue, and the run is marked as failed.
+#   merged -> check the Hugging Face pull request once more (still open, still the commit that was checked and reviewed, only changes <name>/),
+#             then merge it. The issue gets the label `accepted`, loses `review`, and is closed (if "Closes #N" has not closed it already).
+#   closed without merge -> close the Hugging Face pull request. The issue gets `rejected`, loses `review` and `checks passed`, and is closed.
+# If anything does not check out, nothing is merged and no label changes: the workflow comments on the pull request and the issue, and the run is marked as failed.
 #
 # pull_request_target runs the workflow from main with a write token. It never checks out or runs the pull request's code:
 # it checks out main, and reads the pull request and the issue only as text.
@@ -149,6 +150,38 @@ jobs:
             gh pr comment "$PR" --repo "$REPO" --body-file comment.md
             echo "failed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Set the labels and close the issue
+        if: always() && steps.issue.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ steps.issue.outputs.number }}
+          RC: ${{ steps.decide.outputs.rc }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            exit 0
+          fi
+          outcome=$(cat outcome.txt 2> /dev/null || echo problem)
+          if [ "${RC:-1}" != "0" ]; then
+            outcome=problem
+          fi
+          state=$(gh issue view "$N" --repo "$REPO" --json state --jq .state)
+          case "$outcome" in
+            accepted)
+              gh issue edit "$N" --repo "$REPO" --add-label accepted --remove-label review
+              if [ "$state" = "OPEN" ]; then
+                gh issue close "$N" --repo "$REPO" --reason completed
+              fi
+              ;;
+            rejected)
+              gh issue edit "$N" --repo "$REPO" --add-label rejected --remove-label review --remove-label "checks passed"
+              if [ "$state" = "OPEN" ]; then
+                gh issue close "$N" --repo "$REPO" --reason "not planned"
+              fi
+              ;;
+          esac
 
       - name: Mark the run as failed if something needs a maintainer
         if: always() && steps.comment.outputs.failed == 'true'

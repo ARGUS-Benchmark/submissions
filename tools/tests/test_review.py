@@ -2,15 +2,16 @@
 import pytest
 
 from argus_ci import CANARY, cli
-from conftest import OTHER_SHA, issue_body
+from conftest import OTHER_SHA, issue_body, review_args
 from test_cli import hf_file
 
 
-def run_review(tmp_path, number=7, **over):
+def run_review(tmp_path, number=7, gate=(), **over):
     body = tmp_path / "body.md"
     body.write_text(issue_body(**over))
     out = tmp_path / "review_out"
-    rc = cli.main(["review-files", "--issue-body", str(body), "--issue-number", str(number), "--out-dir", str(out)])
+    rc = cli.main(["review-files", "--issue-body", str(body), "--issue-number", str(number), "--out-dir", str(out),
+                   *review_args(tmp_path, **dict(gate))])
     return rc, out
 
 
@@ -68,7 +69,7 @@ def test_hf_readme_does_not_override_ours(tmp_path, fake_hf):
     (dict(Setting="_No response_"), "Setting"),
     (dict(Agreement="- [ ] x"), "Agreement"),
     (dict(Rollouts_on_Hugging_Face="nothing"), "No link"),
-    (dict(Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/main/other"), "must be the same"),
+    (dict(Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/refs%2Fpr%2F3/other"), "must be the same"),
 ])
 def test_review_files_fails_clearly(tmp_path, fake_hf, capsys, over, msg):
     rc, out = run_review(tmp_path, **over)

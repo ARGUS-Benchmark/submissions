@@ -3,6 +3,9 @@ name: submission
 # Runs when a task submission issue is opened, edited or reopened (and by hand: Actions > submission > Run workflow, with the issue number).
 # Everything here is base-branch code. Nothing runs submitted code except the `verify` job, which has no token, no repository files,
 # never sees labels.json, and whose output is read as untrusted data.
+# Labels on the issue: `reset` removes `checks passed`, `checks failed` and `needs judge run` as the first thing of every run, so a stale label never
+# survives an edit; `report` sets exactly one of them at the end (`needs judge run`: the verifier uses an LLM judge and was not run, an organizer runs it).
+# The comment records the Hugging Face commit that was checked (a hidden marker); review-pr and decide only act on that commit.
 on:
   issues:
     types: [opened, edited, reopened]
@@ -20,7 +23,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  reset:
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.issue.labels.*.name, 'submission') && github.event.issue.state == 'open')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove the labels of the previous check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          # A label that is not on the issue (or does not exist yet) is fine; any other error is not.
+          for label in "checks passed" "checks failed" "needs judge run"; do
+            if ! out=$(gh api --method DELETE "repos/$REPO/issues/$N/labels/${label// /%20}" 2>&1); then
+              case "$out" in
+                *"Label does not exist"*|*"Not Found"*) ;;
+                *) echo "$out" >&2; exit 1 ;;
+              esac
+            fi
+          done
+
   check:
+    needs: reset
     if: github.event_name == 'workflow_dispatch' || (contains(github.event.issue.labels.*.name, 'submission') && github.event.issue.state == 'open')
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -58,9 +90,18 @@ jobs:
       - name: Check the submission
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
         run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
           python -m argus_ci check \
             --issue-body body.md \
+            --issue-number "$N" \
+            --repo "$REPO" \
             --work "$RUNNER_TEMP/work" \
             --out-dir report
 
@@ -170,6 +211,7 @@ jobs:
     if: ${{ !cancelled() && needs.check.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: write          # only to start review-pr.yml after an edit, when the issue is in review (see the last step)
       contents: read
       issues: write
       pull-requests: read
@@ -233,11 +275,26 @@ jobs:
           fi
           state=$(jq -r .state status.json)
           description=$(jq -r .description status.json)
-          if [ "$state" = "success" ]; then
-            gh issue edit "$N" --repo "$REPO" --add-label "checks passed" --remove-label "checks failed"
-          else
-            gh issue edit "$N" --repo "$REPO" --add-label "checks failed" --remove-label "checks passed"
-          fi
+          label=$(jq -r .label status.json)
+          case "$label" in
+            "checks passed"|"checks failed"|"needs judge run") ;;
+            *) echo "Unexpected label" >&2; exit 1 ;;
+          esac
+          case "$state" in
+            success|failure|pending) ;;
+            *) echo "Unexpected status" >&2; exit 1 ;;
+          esac
+          # Exactly one of the three labels. A label that is not on the issue (or does not exist yet) can be removed without error.
+          gh issue edit "$N" --repo "$REPO" --add-label "$label"
+          for other in "checks passed" "checks failed" "needs judge run"; do
+            [ "$other" = "$label" ] && continue
+            if ! out=$(gh api --method DELETE "repos/$REPO/issues/$N/labels/${other// /%20}" 2>&1); then
+              case "$out" in
+                *"Label does not exist"*|*"Not Found"*) ;;
+                *) echo "$out" >&2; exit 1 ;;
+              esac
+            fi
+          done
           # If the review pull request exists, show the same result on it.
           if [ -n "$TASK" ]; then
             head=$(gh pr list --repo "$REPO" --head "task/$TASK" --state open --json headRefOid --jq '.[0].headRefOid // empty')
@@ -246,4 +303,24 @@ jobs:
                 -f state="$state" -f context="ARGUS submission check" -f description="$description" > /dev/null
               echo "Status $state on $head"
             fi
+          fi
+
+      # review-pr no longer runs when the issue is edited (the check, which re-runs on every edit, is what decides whether the files may go to review).
+      # When the check passed on an issue that is already in review, ask review-pr to refresh the pull request from the checked commit.
+      - name: Refresh the review pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          label=$(jq -r .label status.json)
+          in_review=$(gh issue view "$N" --repo "$REPO" --json labels --jq '[.labels[].name] | index("review") != null')
+          if [ "$label" = "checks passed" ] && [ "$in_review" = "true" ]; then
+            gh workflow run review-pr.yml --repo "$REPO" -f issue="$N"
+            echo "Asked review-pr to refresh the pull request of issue $N"
           fi

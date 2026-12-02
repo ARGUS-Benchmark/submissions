@@ -1,11 +1,12 @@
 """Prepare the files of the review pull request: tasks/<name>/ with a README made from the issue form and the code files from Hugging Face.
 
 Only the files next to rollouts/ are downloaded (labels.json, verifier.py, ...). Nothing from rollouts/ or artifacts/, and no submitter code is run."""
+import json
 import shutil
 import sys
 from pathlib import Path
 
-from . import CANARY, HF_REPO, cli, form, hf
+from . import CANARY, HF_REPO, cli, form, hf, report
 
 MAX_FILE_BYTES = 5_000_000
 MAX_FILES = 50
@@ -21,6 +22,42 @@ class ReviewError(Exception):
     pass
 
 
+class Refusal(ReviewError):
+    """Review must not start, for a reason the issue's readers should see: the message becomes a comment on the issue."""
+
+
+class Skip(Exception):
+    """Nothing to do (the issue is closed or already decided): no comment."""
+
+
+RC_REFUSED, RC_SKIPPED = 3, 4
+DECIDED = ("accepted", "rejected")
+CHANGED = "The files on Hugging Face changed after the check. Edit the issue (any change) to run the check again."
+
+
+def issue_state(issue_json):
+    """(label names, state) from the GitHub API response for the issue."""
+    data = json.loads(issue_json)
+    labels = {l.get("name") for l in data.get("labels") or [] if isinstance(l, dict) and isinstance(l.get("name"), str)}
+    return labels, data.get("state")
+
+
+def gate(labels, state, bot_comment):
+    """The sha the check ran on, if review may start. Raises Skip (closed or decided issue) or Refusal (with the comment to post)."""
+    if state != "open" or labels & set(DECIDED):
+        raise Skip()
+    if "checks passed" not in labels:
+        if "needs judge run" in labels:
+            raise Refusal("The verifier of this submission uses an LLM judge and has not been run yet. Review can start after an organizer runs it "
+                          "and replaces the label `needs judge run` with `checks passed`. Then add `review` again.")
+        raise Refusal("This submission has not passed the check, so the review was not started. Fix what the check reports (edit the issue to run it again), "
+                      "then add `review` again.")
+    sha = report.recorded_sha(bot_comment)
+    if not sha:
+        raise Refusal("The check result on this issue does not record which Hugging Face files were checked. Edit the issue (any change) to run the check again.")
+    return sha
+
+
 def render_readme(name, number, sha, fields):
     lines = [f"# {name}", "",
              f"Submitted in issue #{number}. Data: https://huggingface.co/datasets/{HF_REPO}/tree/{sha}/{name}", ""]
@@ -33,8 +70,9 @@ def render_readme(name, number, sha, fields):
     return "\n".join(lines)
 
 
-def review_files(body, number, out_dir):
-    """-> (name, sha). Raises ReviewError with a message for the maintainers."""
+def review_files(body, number, out_dir, checked_sha=None):
+    """-> (name, sha). Raises ReviewError with a message for the maintainers; Refusal if the Hugging Face pull request is not at
+    `checked_sha` (the commit the check ran on). The files are those of that commit."""
     fields = form.parse(body)
     miss = form.missing(fields)
     if miss:
@@ -47,6 +85,8 @@ def review_files(body, number, out_dir):
         raise ReviewError(str(e)) from e
     except hf.HFUnavailable as e:
         raise ReviewError(str(e)) from e
+    if checked_sha is not None and sha != checked_sha:
+        raise Refusal(CHANGED)
     names = set(cli._code_files(files, ref.path))
     code = [(p, s) for p, s in files if p in names and _copy_to_github(p)]
     present = {p.rsplit("/", 1)[-1] for p, _ in code}
@@ -78,8 +118,23 @@ def review_files(body, number, out_dir):
 
 def cmd_review_files(args):
     body = Path(args.issue_body).read_text(encoding="utf-8", errors="replace")
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
     try:
-        name, sha = review_files(body, args.issue_number, args.out_dir)
+        labels, state = issue_state(Path(args.issue_json).read_text(encoding="utf-8", errors="replace"))
+        comment = Path(args.bot_comment).read_text(encoding="utf-8", errors="replace") if Path(args.bot_comment).exists() else ""
+        checked = gate(labels, state, comment)
+        name, sha = review_files(body, args.issue_number, args.out_dir, checked)
+    except Skip:
+        print("review-files: the issue is closed or already decided: nothing to do")
+        return RC_SKIPPED
+    except Refusal as e:
+        (out / "refusal.md").write_text(str(e) + "\n", encoding="utf-8")
+        print(f"review-files: refused: {e}", file=sys.stderr)
+        return RC_REFUSED
+    except (OSError, ValueError, AttributeError) as e:                    # unreadable issue data
+        print(f"review-files: cannot read the issue data: {e}", file=sys.stderr)
+        return 1
     except ReviewError as e:
         print(f"review-files: {e}", file=sys.stderr)
         return 1

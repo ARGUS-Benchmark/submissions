@@ -2,7 +2,7 @@
 import pytest
 
 from argus_ci import botpr, cli
-from conftest import OTHER_SHA, issue_body
+from conftest import OTHER_SHA, issue_body, review_args
 from test_cli import hf_file
 
 TWO = "Test Author, Test University, @test-author\nOther Person, Other Lab, @other-reviewer"
@@ -12,10 +12,11 @@ def prepare(tmp_path, opener="submitter", old=None, number=7, **over):
     body = tmp_path / "body.md"
     body.write_text(issue_body(**over))
     out = tmp_path / "out"
-    assert cli.main(["review-files", "--issue-body", str(body), "--issue-number", str(number), "--out-dir", str(out)]) == 0
+    assert cli.main(["review-files", "--issue-body", str(body), "--issue-number", str(number), "--out-dir", str(out),
+                     *review_args(tmp_path)]) == 0
     args = ["review-pr-text", "--issue-body", str(body), "--issue-number", str(number), "--opener", opener, "--out-dir", str(out)]
     if old is not None:
-        (tmp_path / "old.md").write_text(old)
+        (tmp_path / "old.md").write_text(old if "Closes #" in old else old + f"\n\nCloses #{number}\n")     # the bot's own last line
         args += ["--old-pr-body", str(tmp_path / "old.md")]
     assert cli.main(args) == 0
     return out

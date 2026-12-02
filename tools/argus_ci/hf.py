@@ -31,10 +31,12 @@ class Ref:
     path: str
 
 
+PR_LINK_HELP = (f"Paste the link of the pull request Hugging Face created for your upload into the field "
+                f"\"Rollouts on Hugging Face\": it looks like {EXAMPLE}")
+
+
 def _bad(why):
-    return LinkError(f"{why} Paste the link of your Hugging Face pull request into the field \"Rollouts on Hugging Face\", "
-                     f"for example {EXAMPLE} (a link to a folder at a revision also works: "
-                     f"https://huggingface.co/datasets/{HF_REPO}/tree/<revision>/<task_name>).")
+    return LinkError(f"{why} {PR_LINK_HELP}")
 
 
 _LINK = re.compile(r"(?:https?://|(?<![\w./@-])(?:www\.)?(?:huggingface\.co|hf\.co)/)[^\s<>()\[\]\"']+")
@@ -68,7 +70,7 @@ def parse_link(url, task_name):
         raise _bad(f"The link points to the dataset `{repo_id}`, but rollouts must be uploaded to `{HF_REPO}`.")
     rest = segs[3:]
     if not rest:
-        return Ref(HF_REPO, "main", task_name)
+        raise _bad("The link points to the dataset itself, not to your pull request.")
     kind, rest = rest[0], rest[1:]
     if kind == "discussions":
         if not rest or not rest[0].isdigit():
@@ -77,10 +79,13 @@ def parse_link(url, task_name):
     if kind in ("tree", "blob", "resolve"):
         if not rest:
             raise _bad("The link has no revision after /" + kind + "/.")
-        if rest[0] == "refs" and len(rest) >= 3 and rest[1] in ("pr", "convert") and rest[2].isdigit():
-            rev, rest = "/".join(rest[:3]), rest[3:]
+        enc = re.fullmatch(r"refs/pr/(\d+)", rest[0])                # `refs%2Fpr%2F3` is one path segment
+        if enc:
+            rev, rest = f"refs/pr/{int(enc.group(1))}", rest[1:]
+        elif rest[0] == "refs" and len(rest) >= 3 and rest[1] == "pr" and rest[2].isdigit():
+            rev, rest = f"refs/pr/{int(rest[2])}", rest[3:]       # only the revision of a pull request is accepted
         else:
-            rev, rest = rest[0], rest[1:]
+            raise _bad(f"`{link}` points to a folder or file of the dataset, not to your pull request.")
         cut = [i for i, s in enumerate(rest) if s in ("rollouts", "artifacts")]
         if cut:
             rest = rest[:cut[0]]
@@ -193,8 +198,12 @@ def revision_problem(revision, what):
             "and copy the full hash.")
 
 
+def _gated(model):
+    return f"The model `{model}` is gated on Hugging Face. Only models anyone can download without requesting access are accepted."
+
+
 def model_problem(model, revision):
-    """None if `model` exists on Hugging Face (public or gated) and `revision` is exactly one of its 40-character commits.
+    """None if `model` is a public, ungated model on Hugging Face and `revision` is exactly one of its 40-character commits.
     Else a plain message for the submitter. Raises HFUnavailable when Hugging Face does not answer."""
     model, revision = (model or "").strip(), (revision or "").strip()
     if not _MODEL_ID.fullmatch(model):
@@ -208,9 +217,13 @@ def model_problem(model, revision):
     except hf_errors.RevisionNotFoundError:
         return (f"The model `{model}` exists, but it has no revision `{revision}`. Check the Model revision: "
                 "it must be a commit hash from that model's page (Files and versions).")
+    except hf_errors.GatedRepoError:
+        return _gated(model)
     except (hf_errors.RepositoryNotFoundError, hf_errors.HfHubHTTPError):
-        return (f"The model `{model}` was not found on Hugging Face, or it is private. Only open-weight models that are public "
-                "(or gated, with a public page) are accepted. Check the Model field.")
+        return (f"The model `{model}` was not found on Hugging Face, or it is private. Only open-weight models that anyone can "
+                "download are accepted. Check the Model field.")
+    if getattr(info, "gated", False):
+        return _gated(model)
     if (getattr(info, "sha", None) or "").lower() != revision.lower():
         return (f"The revision `{revision}` is not exactly a commit of `{model}` (Hugging Face resolved it to `{getattr(info, 'sha', None)}`). "
                 "Put the full commit hash in Model revision.")

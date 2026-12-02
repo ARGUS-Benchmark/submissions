@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import HF_REPO, form, github
+from . import HF_REPO, decide, form, github, review
 
 MAX_BODY_BYTES = 60_000
 _AUTHORS_PREFIX = "Authors: "
@@ -65,12 +65,18 @@ def commit_message(name, number, sha, coauthors):
     return msg
 
 
-def prepare(body, number, opener, out_dir, old_pr_body=None):
+def prepare(body, number, opener, out_dir, old_pr_body=None, open_pr=None):
     """Write pr_body.md, commit_message.txt and (only when an existing pull request gets new authors) announce.md into out_dir.
     -> the list of announced usernames."""
     out = Path(out_dir)
     name = (out / "name.txt").read_text().strip()
     sha = (out / "sha.txt").read_text().strip()
+    if old_pr_body is not None:                    # the branch task/<name> has an open pull request: it must be this issue's
+        found = decide.CLOSES.findall(old_pr_body)
+        if not found or int(found[-1]) != number:
+            who = f"issue #{int(found[-1])}" if found else "another issue"
+            raise review.Refusal(f"The review branch `task/{name}` already has an open pull request{f' #{open_pr}' if open_pr else ''} for {who}. "
+                                 "Two submissions cannot use the same task name: one of them has to pick another name (edit the issue).")
     readme = (out / "tasks" / name / "README.md").read_text(encoding="utf-8")
     entries = [(u, n) for u, n in form.author_entries(form.parse(body).get("Authors", "")) if github.user_exists(u) is not False]
     authors = [u for u, _ in entries]
@@ -98,7 +104,11 @@ def cmd_review_pr_text(args):
     if args.old_pr_body:
         old = Path(args.old_pr_body).read_text(encoding="utf-8", errors="replace")
     try:
-        added = prepare(body, args.issue_number, args.opener or "", args.out_dir, old)
+        added = prepare(body, args.issue_number, args.opener or "", args.out_dir, old, args.open_pr)
+    except review.Refusal as e:
+        (Path(args.out_dir) / "refusal.md").write_text(str(e) + "\n", encoding="utf-8")
+        print(f"review-pr-text: refused: {e}", file=sys.stderr)
+        return review.RC_REFUSED
     except (OSError, ValueError) as e:
         print(f"review-pr-text: {e}", file=sys.stderr)
         return 1

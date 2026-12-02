@@ -37,7 +37,7 @@ def test_sha_changed_after_the_check_is_not_merged(tmp_path, fake_hf):
     fake_hf.revisions["refs/pr/3"] = "d" * 40
     rc, text, outcome = run(tmp_path, True)
     assert (rc, outcome) == (1, "problem") and fake_hf.merged == []
-    assert "changed after it was checked" in text and OTHER_SHA in text and "d" * 40 in text and "edit the issue" in text and "by hand" in text
+    assert "changed after the commit that was checked and reviewed" in text and OTHER_SHA in text and "d" * 40 in text and "edit the issue" in text and "by hand" in text and "was not merged" in text
 
 
 def test_out_of_folder_path_is_not_merged(tmp_path, fake_hf):
@@ -62,7 +62,7 @@ def test_hf_pr_not_open_is_not_merged(tmp_path, fake_hf, status):
 def test_non_pr_link_is_not_merged(tmp_path, fake_hf):
     body = issue_body(Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/main/fixture_task")
     rc, text, outcome = run(tmp_path, True, body=body)
-    assert (rc, outcome) == (1, "problem") and fake_hf.merged == [] and "not to a Hugging Face pull request" in text
+    assert (rc, outcome) == (1, "problem") and fake_hf.merged == [] and "not a Hugging Face pull request link" in text
 
 
 def test_refs_pr_link_works_too(tmp_path, fake_hf):
@@ -120,7 +120,7 @@ def test_reject_closes_the_hf_pr(tmp_path, fake_hf):
     rc, text, outcome = run(tmp_path, False)
     assert (rc, outcome) == (0, "rejected")
     assert fake_hf.closed == [(3, f"Not accepted: {GH_PR}")] and fake_hf.merged == []
-    assert "closed without merging" in text and "Hugging Face upload" in text and "was closed" in text and "stays open" in text
+    assert "closed without merging" in text and "Hugging Face upload" in text and "was closed" in text and "closed as rejected" in text and "stays open" not in text
 
 
 def test_reject_leaves_a_merged_or_closed_hf_pr(tmp_path, fake_hf):

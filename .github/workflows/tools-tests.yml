@@ -28,7 +28,7 @@ jobs:
       - name: Run the tools tests
         working-directory: tools
         run: |
-          pip install -e . pytest
+          pip install -e ".[dev]"
           pytest -q
 
   viewer:

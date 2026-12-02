@@ -16,14 +16,17 @@ def test_parse_link_discussion_url_trailing_slash_and_tab():
     assert hf.parse_link(B + "/discussions/12/files#x", "t").revision == "refs/pr/12"
 
 
-def test_parse_link_plain_dataset_url():
-    assert hf.parse_link(B, "t") == hf.Ref("argus-benchmark/submissions", "main", "t")
-    assert hf.parse_link(B + "/", "t") == hf.Ref("argus-benchmark/submissions", "main", "t")
-
-
-def test_parse_link_tree_with_revision_and_path():
-    assert hf.parse_link(B + "/tree/main/my_task", "t") == hf.Ref("argus-benchmark/submissions", "main", "my_task")
-    assert hf.parse_link(B + "/tree/" + SHA + "/my_task/", "t").revision == SHA
+@pytest.mark.parametrize("link", [
+    B, B + "/", B + "/tree/main", B + "/tree/main/my_task", B + "/tree/" + SHA + "/my_task/", B + "/blob/main/my_task/notes.txt",
+    B + "/resolve/main/my_task/artifacts/x/y.bin", B + "/tree/refs%2Fconvert%2Fparquet/my_task", B + "/tree/refs/convert/parquet/my_task",
+    B + "/commit/" + SHA, B + "/tree/refs%2Fpr%2Fabc/my_task"])
+def test_parse_link_only_pull_requests_are_accepted(link):
+    """A dataset-root, branch or commit link is not a pull request: it cannot be merged and skips the upload checks."""
+    with pytest.raises(hf.LinkError) as e:
+        hf.parse_link(link, "t")
+    m = str(e.value)
+    assert "pull request Hugging Face created for your upload" in m and "/discussions/<number>" in m
+    assert "also works" not in m and "tree/<revision>" not in m                       # the old hint is gone
 
 
 def test_parse_link_encoded_pr_ref():
@@ -40,13 +43,13 @@ def test_parse_link_tree_without_path_uses_task_name():
     assert hf.parse_link(B + "/tree/refs%2Fpr%2F3", "mine").path == "mine"
 
 
-def test_parse_link_blob_and_resolve_file_links():
+def test_parse_link_blob_and_resolve_file_links_of_a_pull_request():
     r = hf.parse_link(B + "/blob/refs%2Fpr%2F3/my_task/rollouts/r1.jsonl", "t")
     assert (r.revision, r.path) == ("refs/pr/3", "my_task")
-    r = hf.parse_link(B + "/resolve/main/my_task/artifacts/x/y.bin", "t")
-    assert (r.revision, r.path) == ("main", "my_task")
-    r = hf.parse_link(B + "/blob/main/my_task/notes.txt", "t")
-    assert r.path == "my_task"
+    r = hf.parse_link(B + "/resolve/refs%2Fpr%2F3/my_task/artifacts/x/y.bin", "t")
+    assert (r.revision, r.path) == ("refs/pr/3", "my_task")
+    r = hf.parse_link(B + "/blob/refs%2Fpr%2F0003/my_task/notes.txt", "t")
+    assert (r.revision, r.path) == ("refs/pr/3", "my_task")
 
 
 def test_parse_link_whitespace_markdown_and_case():

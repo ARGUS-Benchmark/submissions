@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,11 +7,13 @@ name = "argus-ci"
 version = "0.1.0"
 description = "CI helper for the ARGUS submissions repository"
 requires-python = ">=3.10"
-license = {text = "Apache-2.0"}
-dependencies = ["huggingface_hub>=2.0", "argus-utils>=0.4.0"]
+license = "Apache-2.0"
+# Exact pins: CI installs this from main, so a new release of a dependency must never change what a check does.
+# Bump a pin only in a pull request whose tools tests pass, and publish the new argus-utils on PyPI before pushing it.
+dependencies = ["huggingface_hub==2.5.0", "argus-utils==0.6.0"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pyyaml"]
 
 [tool.setuptools]
 packages = ["argus_ci"]

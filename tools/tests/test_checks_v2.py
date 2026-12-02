@@ -86,8 +86,28 @@ def test_outside_rejects_prefix_lookalikes_and_traversal():
 
 # ---- Model exists on Hugging Face ----
 
-def test_model_ok_gated_is_fine(tmp_path, fake_hf):
-    fake_hf.models["Qwen/Qwen3-1.7B"]["gated"] = "manual"
+@pytest.mark.parametrize("gated", ["manual", "auto", True])
+def test_gated_model_is_rejected(tmp_path, fake_hf, gated):
+    fake_hf.models["Qwen/Qwen3-1.7B"]["gated"] = gated
+    rep, _, _ = run_check(tmp_path)
+    assert names(rep) == ["Model exists on Hugging Face"]
+    assert details(rep) == ("The model `Qwen/Qwen3-1.7B` is gated on Hugging Face. "
+                            "Only models anyone can download without requesting access are accepted.")
+
+
+def test_gated_model_error_from_hugging_face_is_the_gated_message(tmp_path, fake_hf, monkeypatch):
+    from conftest import _bare
+    from huggingface_hub import errors as hf_errors
+
+    class Api:
+        def model_info(self, *a, **k):
+            raise _bare(hf_errors.GatedRepoError, 401)
+    monkeypatch.setattr(hf, "HfApi", Api)
+    assert "is gated on Hugging Face" in hf.model_problem("Qwen/Qwen3-1.7B", MODEL_SHA)
+
+
+def test_ungated_public_model_is_fine(tmp_path, fake_hf):
+    assert fake_hf.models["Qwen/Qwen3-1.7B"]["gated"] is False
     assert run_check(tmp_path)[0]["ok"] is True
 
 

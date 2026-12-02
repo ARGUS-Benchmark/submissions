@@ -13,7 +13,7 @@ from pathlib import Path
 from . import HF_REPO, form, github, hf, report
 
 REQUIRED_FILES = ("labels.json", "verifier.py", "verifier-requirements.txt")
-LLM_NOTE = "The verifier calls an LLM, so it was not run here. A maintainer will run it."
+LLM_NOTE = report.LLM_JUDGE_TEXT          # shown at the top of the comment (report.render), not as a note
 MAX_BODY_BYTES = 200_000
 MAX_LABELS_BYTES = 50_000_000
 MAX_FILES = 2000
@@ -299,8 +299,8 @@ def _check_model(res, fields):
 def _check_upload(res, ref, name):
     """An upload (a Hugging Face pull request) may only add the folder `name/`, and `name/` must not exist on main yet."""
     n = hf.pr_number(ref)
-    if n is None:
-        return
+    if n is None:                          # parse_link only returns pull requests; this is a second lock
+        res.fail(UPLOAD_ONLY, "The link is not a Hugging Face pull request. " + hf.PR_LINK_HELP)
     try:
         details = hf.pr_details(n)
         status = getattr(details, "status", None)
@@ -332,6 +332,53 @@ def _check_upload(res, ref, name):
     res.passed(UPLOAD_ONLY)
 
 
+UNIQUE_CHECK = "Task name is not used by another open submission"
+REVISION_CHECK = "Rollouts use the model revision from the form"
+
+
+def _check_unique_name(res, fields, issue_number, repo):
+    """No other open issue with the label `submission` may use the same task name (case-insensitive)."""
+    name = fields["Task name"].strip()
+    if issue_number is None or form.name_problem(name):
+        return
+    others = github.open_submissions(repo)
+    if others is None:
+        res.note("GitHub could not be reached, so it was not checked whether another open submission uses the task name.")
+        return
+    for number, body in sorted(others):
+        if number != issue_number and form.parse(body).get("Task name", "").strip().lower() == name.lower():
+            res.fail(UNIQUE_CHECK, f"The task name `{name}` is already used by issue #{number}. Pick another name, or edit that issue.")
+    res.passed(UNIQUE_CHECK)
+
+
+def _header_revision(header, model):
+    """The model revision a rollout header declares for `model`: `models[model]["revision"]`, else the single `revision`. None if not declared."""
+    declared = (header.get("models") or {}).get(model) if isinstance(header.get("models"), dict) else None
+    rev = declared.get("revision") if isinstance(declared, dict) else (header.get("revision") if declared is None else None)
+    return rev if isinstance(rev, str) and rev else None
+
+
+def _check_revision(res, joined, fields):
+    """Every rollout header that declares a revision for the form's Model must declare the form's Model revision."""
+    from argus_utils import load_rollout
+    model, want = fields.get("Model", "").strip(), fields.get("Model revision", "").strip().lower()
+    wrong = []
+    for p in sorted((joined / "rollouts").glob("*.jsonl")):
+        if p.name.startswith("."):
+            continue
+        try:
+            got = _header_revision(load_rollout(p)["header"], model)
+        except Exception:                                  # check_submission reports unreadable files
+            continue
+        if got is not None and got.strip().lower() != want:
+            wrong.append((p.name, got))
+    if wrong:
+        shown = ", ".join(f"`{f[:100]}` (`{g[:60]}`)" for f, g in wrong[:3]) + (f" and {len(wrong) - 3} more" if len(wrong) > 3 else "")
+        res.fail(REVISION_CHECK, f"The model revision in the rollout header differs from the Model revision `{want[:60]}` in the form for {len(wrong)} rollout"
+                                 f"{'s' if len(wrong) > 1 else ''}: {shown}. Fix the form, or record the rollouts again with the right revision.")
+    res.passed(REVISION_CHECK)
+
+
 def _check_form(res, fields):
     problems = [f"Missing or empty: {m}. Edit the issue and fill in {m}." for m in form.missing(fields)]
     if not form.agreement_ok(fields.get(form.AGREEMENT, "")):
@@ -358,7 +405,9 @@ def _check_steps(res, args):
     fields = form.parse(text)
     # The checks that only need the form all run, so a submitter sees every problem at once. A field that is empty is reported once, by the first.
     empty = set(form.missing(fields))
-    for needs, step in ((None, _check_form), ({"Task name"}, _check_name), ({"Reviewer GitHub usernames"}, _check_reviewers),
+    for needs, step in ((None, _check_form), ({"Task name"}, _check_name),
+                        ({"Task name"}, lambda r, f: _check_unique_name(r, f, args.issue_number, args.repo)),
+                        ({"Reviewer GitHub usernames"}, _check_reviewers),
                         ({"Authors"}, _check_authors),
                         ({"Model", "Model revision"}, _check_model)):
         if needs and needs & empty:
@@ -381,9 +430,6 @@ def _check_steps(res, args):
         res.note("Hugging Face was unreachable. This is a problem on our side, not in your submission.")
         res.fail("Hugging Face link works", str(e))
     on_hf = _rollout_names(files, ref.path)
-    if ref.revision == "main" and not files:
-        res.fail("Hugging Face link works", "Your link points to the dataset itself, not to your pull request, and the dataset has no folder "
-                 f"`{name}`. Open your pull request on Hugging Face and paste its link: {hf.EXAMPLE}")
     res.passed("Hugging Face link works", [f"Pinned to commit `{sha}`."])
     if not any(p.startswith(ref.path.rstrip("/") + "/rollouts/") for p, _ in files):
         why = name_mismatch(ref, sha, name)
@@ -450,9 +496,8 @@ def _check_steps(res, args):
     if problems:
         res.fail("Submission is complete and well-formed", [f"{p}" for p in problems])
     res.passed("Submission is complete and well-formed")
-    if res.d["verifier_uses_llm"]:
-        res.note(LLM_NOTE)
-    else:
+    _check_revision(res, joined, fields)
+    if not res.d["verifier_uses_llm"]:           # with an LLM judge the verifier is not run here: the comment says so (report.render)
         res.d["verifier_should_run"] = True
 
 
@@ -496,6 +541,8 @@ def main(argv=None):
     c.add_argument("--issue-body", required=True, help="file with the issue body")
     c.add_argument("--work", required=True)
     c.add_argument("--out-dir", required=True, help="gets report.json, rollouts.csv and verify-input/")
+    c.add_argument("--issue-number", type=int, help="number of this issue (other open submissions must not use the same task name)")
+    c.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ARGUS-Benchmark/task-submissions"))
     c.add_argument("--max-bytes", type=float, default=10e9)
     c.add_argument("--max-files", type=int, default=MAX_FILES)
     c.set_defaults(fn=cmd_check)
@@ -522,7 +569,9 @@ def main(argv=None):
     rv = sp.add_parser("review-files", help="write tasks/<name>/ (README from the form + code files from Hugging Face) for the review pull request")
     rv.add_argument("--issue-body", required=True)
     rv.add_argument("--issue-number", required=True, type=int)
-    rv.add_argument("--out-dir", required=True)
+    rv.add_argument("--issue-json", required=True, help="the GitHub API response for the issue (labels and state)")
+    rv.add_argument("--bot-comment", required=True, help="file with the check's comment (it records the checked Hugging Face commit); may be missing")
+    rv.add_argument("--out-dir", required=True, help="gets name.txt, sha.txt, tasks/<name>/, and refusal.md when the review is refused (exit code 3)")
     rv.set_defaults(fn=review.cmd_review_files)
     pt = sp.add_parser("review-pr-text", help="write the review pull request's description, the commit message (with Co-authored-by) and the comment for new authors")
     pt.add_argument("--issue-body", required=True)
@@ -530,6 +579,7 @@ def main(argv=None):
     pt.add_argument("--opener", help="GitHub login of the issue author")
     pt.add_argument("--out-dir", required=True, help="the directory review-files wrote to")
     pt.add_argument("--old-pr-body", help="file with the current description of the open pull request (leave out if there is none)")
+    pt.add_argument("--open-pr", help="number of the open pull request on the branch (with --old-pr-body)")
     pt.set_defaults(fn=botpr.cmd_review_pr_text)
 
     dc = sp.add_parser("decide", help="after the review pull request is merged or closed: merge or close the Hugging Face pull request")

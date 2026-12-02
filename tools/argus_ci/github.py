@@ -60,3 +60,28 @@ def check_reviewers(names, exists=None):
         elif ok is None:
             unknown.append(n)
     return missing, unknown
+
+
+def open_submissions(repo, token=None, label="submission", max_pages=20):
+    """[(issue number, body)] of the open issues of `repo` that have `label` (pull requests excluded), or None if GitHub could not be asked.
+    Reads public data; the token (GH_TOKEN) only raises the rate limit. Tests replace this function."""
+    token = token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "argus-submissions-ci"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    out = []
+    for page in range(1, max_pages + 1):
+        url = f"https://api.github.com/repos/{repo}/issues?state=open&labels={label}&per_page=100&page={page}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+                items = json.loads(r.read(50_000_000))
+        except Exception:                              # network, HTTP error, timeout, bad JSON
+            return None
+        if not isinstance(items, list):
+            return None
+        for it in items:
+            if isinstance(it, dict) and "pull_request" not in it and isinstance(it.get("number"), int):
+                out.append((it["number"], it.get("body") or ""))
+        if len(items) < 100:
+            return out
+    return out

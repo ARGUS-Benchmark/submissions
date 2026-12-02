@@ -64,7 +64,7 @@ def test_trailing_period_end_to_end(tmp_path, fake_hf):
 
 
 def test_link_folder_must_equal_task_name(tmp_path, fake_hf):
-    rep, _, _ = run_check(tmp_path, Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/main/other_people_task")
+    rep, _, _ = run_check(tmp_path, Rollouts_on_Hugging_Face="https://huggingface.co/datasets/argus-benchmark/submissions/tree/refs%2Fpr%2F3/other_people_task")
     d = details(rep)
     assert rep["ok"] is False and "other_people_task" in d and "fixture_task" in d
 

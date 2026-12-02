@@ -9,7 +9,7 @@ from huggingface_hub import errors as hf_errors
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
-MODEL_SHA = "c" * 40
+MODEL_SHA = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"      # the revision the fixture rollouts declare in their header
 
 
 def _bare(cls, status=None):
@@ -195,3 +195,19 @@ def fake_github(monkeypatch):
     monkeypatch.setattr(github, "user_id", fake.user_id)
     monkeypatch.setattr(github, "DISPLAY_NAMES", {})
     return fake
+
+
+def bot_comment(sha=OTHER_SHA, ok=True):
+    """The comment the check posts (it records the Hugging Face commit that was checked)."""
+    from argus_ci import report
+    return report.render({"ok": ok, "task": "fixture_task", "hf_sha": sha, "checks": [], "rollouts": [], "notes": []})
+
+
+def review_args(tmp_path, labels=("submission", "checks passed", "review"), state="open", sha=OTHER_SHA, comment=True):
+    """The `--issue-json` and `--bot-comment` arguments of review-files, with files in tmp_path/review_in."""
+    import json
+    d = tmp_path / "review_in"
+    d.mkdir(exist_ok=True)
+    (d / "issue.json").write_text(json.dumps({"state": state, "labels": [{"name": n} for n in labels]}))
+    (d / "comment.md").write_text(bot_comment(sha) if comment else "")
+    return ["--issue-json", str(d / "issue.json"), "--bot-comment", str(d / "comment.md")]

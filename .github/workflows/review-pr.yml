@@ -2,7 +2,13 @@ name: review-pr
 
 # When an organizer adds the label `review` to a submission issue, this opens (or updates) the pull request `task/<name>`
 # that adds tasks/<name>/ so reviewers can comment on the files. Merging that pull request is the acceptance.
-# It also runs when the issue is edited while it has the label, to keep the pull request in sync.
+# It also runs (workflow_dispatch, started by the `report` job of submission.yml) after an edit of an issue that is in review, once the check passed
+# again, to keep the pull request in sync.
+#
+# It only starts when the issue has `checks passed` and is not labelled `accepted` or `rejected`, and it copies the files of exactly the Hugging Face
+# commit that the check recorded in its comment. If the Hugging Face pull request has changed since, it refuses and says so on the issue.
+# It also refuses when the branch task/<name> has an open pull request for another issue (two submissions with one task name).
+# Exit codes of `argus_ci review-files` / `review-pr-text`: 0 ok, 3 refused (the reason is posted on the issue), 4 nothing to do, anything else a failure.
 #
 # Repository setting needed once: Settings > Actions > General > Workflow permissions >
 # "Allow GitHub Actions to create and approve pull requests" must be on, or `gh pr create` fails.
@@ -12,7 +18,7 @@ name: review-pr
 # which checks its shape, and is passed on in files, never put into a shell command.
 on:
   issues:
-    types: [labeled, edited]
+    types: [labeled]
   workflow_dispatch:
     inputs:
       issue:
@@ -30,14 +36,12 @@ jobs:
   review:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.issue.state == 'open' && (
-        (github.event.action == 'labeled' && github.event.label.name == 'review') ||
-        (github.event.action == 'edited' && contains(github.event.issue.labels.*.name, 'review'))))
+      (github.event.issue.state == 'open' && github.event.action == 'labeled' && github.event.label.name == 'review')
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-      issues: read
+      issues: write           # to say on the issue why the review was refused
       statuses: write
     steps:
       - uses: actions/checkout@v4
@@ -62,15 +66,27 @@ jobs:
             echo "The issue number must be digits" >&2
             exit 1
           fi
-          gh api "repos/$REPO/issues/$N" --jq '.body // ""' > body.md
-          gh api "repos/$REPO/issues/$N" --jq '.user.login // ""' > opener.txt
+          gh api "repos/$REPO/issues/$N" > issue.json
+          jq -r '.body // ""' issue.json > body.md
+          jq -r '.user.login // ""' issue.json > opener.txt
+          # The comment of the check (it records the Hugging Face commit that was checked). Only the bot's own comment counts.
+          gh api --paginate "repos/$REPO/issues/$N/comments" \
+            | jq -rs 'add | map(select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- argus-ci-report -->")))) | (.[0].body // "")' > comment.md
 
       - name: Prepare the task folder
+        id: files
         env:
           N: ${{ github.event.issue.number || inputs.issue }}
-        run: python -m argus_ci review-files --issue-body body.md --issue-number "$N" --out-dir "$RUNNER_TEMP/review"
+        run: |
+          set +e
+          python -m argus_ci review-files --issue-body body.md --issue-number "$N" \
+            --issue-json issue.json --bot-comment comment.md --out-dir "$RUNNER_TEMP/review"
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          exit 0
 
       - name: Write the pull request text
+        id: text
+        if: steps.files.outputs.rc == '0'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -90,12 +106,17 @@ jobs:
           args=(--issue-body body.md --issue-number "$N" --opener "$opener" --out-dir "$out")
           if [ -n "$open" ]; then
             gh pr view "$open" --repo "$REPO" --json body --jq '.body // ""' > "$out/old_pr_body.md"
-            args+=(--old-pr-body "$out/old_pr_body.md")
+            args+=(--old-pr-body "$out/old_pr_body.md" --open-pr "$open")
           fi
           # Writes pr_body.md, commit_message.txt (with Co-authored-by lines) and, for an open pull request that gets new authors, announce.md.
+          # Refuses (exit code 3, refusal.md) when the open pull request of the branch belongs to another issue.
+          set +e
           python -m argus_ci review-pr-text "${args[@]}"
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          exit 0
 
       - name: Update the branch and the pull request
+        if: steps.files.outputs.rc == '0' && steps.text.outputs.rc == '0'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -148,3 +169,23 @@ jobs:
           fi
           gh api --method POST "repos/$REPO/statuses/$head" \
             -f state="$state" -f context="ARGUS submission check" -f description="$description" > /dev/null
+
+      - name: Say on the issue why the review was refused
+        if: always() && (steps.files.outputs.rc == '3' || steps.text.outputs.rc == '3')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          gh issue comment "$N" --repo "$REPO" --body-file "$RUNNER_TEMP/review/refusal.md"
+
+      - name: Mark the run as failed if the review did not start
+        if: always() && ((steps.files.outputs.rc != '' && steps.files.outputs.rc != '0' && steps.files.outputs.rc != '4') || (steps.text.outputs.rc != '' && steps.text.outputs.rc != '0'))
+        run: |
+          echo "The review did not start: see the comment on the issue, or the log of the steps above." >&2
+          exit 1

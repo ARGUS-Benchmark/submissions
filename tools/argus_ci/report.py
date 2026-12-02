@@ -13,6 +13,10 @@ MAX_LINE = 600
 _VIEWER = re.compile(r"^https://argus-benchmark\.github\.io/task-submissions/viewer/\?url=[A-Za-z0-9%._~-]+$")
 
 
+LLM_JUDGE_TEXT = ("The verifier was not run here because it uses an LLM judge. An organizer will run it with our judge before the review; "
+                  "the review can only start after that.")
+SHA_MARKER = "<!-- argus-ci-sha: {} -->"
+_SHA_MARKER = re.compile(r"^<!-- argus-ci-sha: ([0-9a-f]{40}) -->$", re.M)
 FOOTER = "To re-run: edit this issue (for example after uploading again and pasting the new link)."
 _SPECIAL = set("\\*_[]()<>|#!~&")
 _ZWJ = "\u200d"
@@ -78,12 +82,24 @@ def _lines(items, cap, bullet="- "):
     return out
 
 
+def recorded_sha(comment):
+    """The Hugging Face commit the check ran on, from the hidden marker in the bot comment (its first lines), or None.
+    Text from a submission can never contain the marker: `san` escapes `<`."""
+    m = _SHA_MARKER.search("\n".join((comment or "").replace("\r\n", "\n").split("\n")[:6]))
+    return m.group(1) if m else None
+
+
 def render(result):
     task = result.get("task")
     name = f": {san(task, 100)}" if task and task != "?" else ""
-    head = [MARKER, f"## ARGUS submission check{name} - {'PASSED' if result['ok'] else 'FAILED'}", ""]
-    if result.get("hf_sha"):
-        head += [f"Hugging Face data checked at commit `{san(result['hf_sha'], 64)}`.", ""]
+    needs_judge = bool(result["ok"] and result.get("verifier_uses_llm"))
+    verdict = "FAILED" if not result["ok"] else "NEEDS JUDGE RUN" if needs_judge else "PASSED"
+    head = [MARKER, f"## ARGUS submission check{name} - {verdict}", ""]
+    sha = result.get("hf_sha")
+    if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
+        head += [SHA_MARKER.format(sha), f"Hugging Face data checked at commit `{sha[:7]}`.", ""]
+    if needs_judge:
+        head += [LLM_JUDGE_TEXT, ""]
     mid = []
     for c in result.get("checks", []):
         mid.append(f"- **{'PASS' if c['ok'] else 'FAIL'}** {san(c['name'])}")

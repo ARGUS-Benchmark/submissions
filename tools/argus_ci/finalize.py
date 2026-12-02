@@ -10,6 +10,7 @@ from pathlib import Path
 from . import MARKER, report
 
 MATCH_CHECK = "Verifier matches labels"
+LABEL_PASSED, LABEL_FAILED, LABEL_JUDGE = "checks passed", "checks failed", "needs judge run"
 STATUS_CONTEXT = "ARGUS submission check"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _VIEWER = report._VIEWER
@@ -138,11 +139,16 @@ def _text(v):
 
 def finalize(report_path, verdicts_path, run_url=None):
     """-> (comment markdown, status state, status description)"""
+    return finalize_with_label(report_path, verdicts_path, run_url)[:3]
+
+
+def finalize_with_label(report_path, verdicts_path, run_url=None):
+    """-> (comment markdown, status state, status description, the label the issue gets: `checks passed`, `needs judge run` or `checks failed`)"""
     try:
         rep = _validate(json.loads(Path(report_path).read_text()))
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
         return _fixed("The check did not produce a usable report. A maintainer will look; editing the issue re-runs the check."), \
-            "failure", "The check did not produce a report"
+            "failure", "The check did not produce a report", LABEL_FAILED
     verdicts = None
     try:
         verdicts = json.loads(Path(verdicts_path).read_text())
@@ -152,18 +158,19 @@ def finalize(report_path, verdicts_path, run_url=None):
         c = _match_check(rep, verdicts, run_url)
         rep["checks"].append(c)
         rep["ok"] = c["ok"]
-    if rep["ok"]:
-        state = "success"
-        desc = "All checks passed" + ("; a maintainer will run the LLM verifier" if rep["verifier_uses_llm"] else "")
+    if rep["ok"] and rep["verifier_uses_llm"]:
+        state, desc, label = "pending", "Waiting for an organizer to run the LLM judge", LABEL_JUDGE
+    elif rep["ok"]:
+        state, desc, label = "success", "All checks passed", LABEL_PASSED
     else:
         first = next((c["name"] for c in rep["checks"] if not c["ok"]), "check")
-        state, desc = "failure", "Failed: " + " ".join(first.split())[:80]
-    return report.render(rep), state, desc[:140]
+        state, desc, label = "failure", "Failed: " + " ".join(first.split())[:80], LABEL_FAILED
+    return report.render(rep), state, desc[:140], label
 
 
 def cmd_finalize(args):
-    md, state, desc = finalize(args.report, args.verdicts, run_url_from_env(os.environ))
+    md, state, desc, label = finalize_with_label(args.report, args.verdicts, run_url_from_env(os.environ))
     Path(args.out_md).write_text(md)
-    Path(args.out_status).write_text(json.dumps({"state": state, "description": desc}))
+    Path(args.out_status).write_text(json.dumps({"state": state, "description": desc, "label": label}))
     print(f"finalize: {state}: {desc}")
     return 0

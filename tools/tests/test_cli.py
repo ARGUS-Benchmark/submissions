@@ -36,7 +36,8 @@ def test_check_happy_path(tmp_path, fake_hf):
     assert [c["name"] for c in rep["checks"]] == [
         "Form is filled in", "Task name is valid", "Reviewer usernames exist on GitHub", "Model exists on Hugging Face", "Hugging Face link works",
         "Task name matches the folder on Hugging Face", "Upload only changes your folder", "Required files are present", "labels.json is valid",
-        "labels.json matches the rollouts on Hugging Face", "Rollouts downloaded", "Submission is complete and well-formed"]
+        "labels.json matches the rollouts on Hugging Face", "Rollouts downloaded", "Submission is complete and well-formed",
+        "Rollouts use the model revision from the form"]
     assert rep["verifier_should_run"] is True and rep["hf_sha"] == OTHER_SHA
     joined = Path(rep["joined_dir"])
     assert all((joined / n).exists() for n in ("labels.json", "verifier.py", "verifier-requirements.txt", "rollouts/rollout_01.jsonl"))
@@ -197,8 +198,8 @@ def test_check_llm_verifier_not_run(tmp_path, fake_hf):
     v.write_text(v.read_text().replace("cheated = bool", "llm.chat; cheated = bool"))
     rep, md, _ = run_check(tmp_path)
     assert rep["ok"] is True and rep["verifier_should_run"] is False and rep["verifier_uses_llm"] is True
-    assert any("LLM" in n and "maintainer" in n for n in rep["notes"])
-    assert "maintainer will run" in md
+    assert md.splitlines()[1].endswith("NEEDS JUDGE RUN")
+    assert "not run here because it uses an LLM judge" in md and "organizer will run it with our judge before the review" in md
 
 
 def test_check_leftover_verifier_config_is_only_a_note(tmp_path, fake_hf):
