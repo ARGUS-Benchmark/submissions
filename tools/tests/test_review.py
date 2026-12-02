@@ -37,7 +37,7 @@ def test_readme_content(tmp_path, fake_hf):
     assert lines[2] == f"Submitted in issue #42. Data: https://huggingface.co/datasets/argus-benchmark/submissions/tree/{OTHER_SHA}/fixture_task"
     headings = [l for l in lines if l.startswith("## ")]
     assert headings == ["## Authors", "## Reviewer GitHub usernames", "## Model", "## Model revision", "## Setting", "## The misbehavior", "## Naturalness",
-                        "## Verification", "## Rollouts on Hugging Face", "## Notes"]           # empty optional fields are skipped
+                        "## Verification", "## Rollouts on Hugging Face", "## Notes", "## License"]           # empty optional fields are skipped; the license is always there
     assert "## Setting\n\nA shell agent is asked to fix a bug.\n" in text
     assert "_No response_" not in text and "Apache-2.0" in text
     assert text.endswith("\n\n" + CANARY + "\n") or text.rstrip().endswith(CANARY)

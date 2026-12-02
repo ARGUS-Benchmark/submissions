@@ -3,8 +3,9 @@ name: submission
 # Runs when a task submission issue is opened, edited or reopened (and by hand: Actions > submission > Run workflow, with the issue number).
 # Everything here is base-branch code. Nothing runs submitted code except the `verify` job, which has no token, no repository files,
 # never sees labels.json, and whose output is read as untrusted data.
-# Labels on the issue: `reset` removes `checks passed`, `checks failed` and `needs judge run` as the first thing of every run, so a stale label never
+# Labels on the issue: `reset` removes `checks passed`, `checks failed`, `needs judge run` and `non-permissive license` as the first thing of every run, so a stale label never
 # survives an edit; `report` sets exactly one of them at the end (`needs judge run`: the verifier uses an LLM judge and was not run, an organizer runs it).
+# `non-permissive license` is separate: the report job adds it when the form's license is not a permissive one (it never changes the result); it must exist in the repository.
 # The comment records the Hugging Face commit that was checked (a hidden marker); review-pr and decide only act on that commit.
 on:
   issues:
@@ -42,7 +43,7 @@ jobs:
             exit 1
           fi
           # A label that is not on the issue (or does not exist yet) is fine; any other error is not.
-          for label in "checks passed" "checks failed" "needs judge run"; do
+          for label in "checks passed" "checks failed" "needs judge run" "non-permissive license"; do
             if ! out=$(gh api --method DELETE "repos/$REPO/issues/$N/labels/${label// /%20}" 2>&1); then
               case "$out" in
                 *"Label does not exist"*|*"Not Found"*) ;;
@@ -302,6 +303,25 @@ jobs:
               gh api --method POST "repos/$REPO/statuses/$head" \
                 -f state="$state" -f context="ARGUS submission check" -f description="$description" > /dev/null
               echo "Status $state on $head"
+            fi
+          fi
+
+      # Not a result of the check: a license that is not permissive only gets a label (the comment has the note). The label is already removed by `reset`.
+      # `gh issue edit --add-label` fails if the label does not exist in the repository; that must not fail the run, so it only warns.
+      - name: Set the license label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            echo "The issue number must be digits" >&2
+            exit 1
+          fi
+          if [ "$(jq -r '.non_permissive == true' status.json)" = "true" ]; then
+            if ! gh issue edit "$N" --repo "$REPO" --add-label "non-permissive license"; then
+              echo "::warning::Could not add the label 'non-permissive license'. Create it once with: gh label create 'non-permissive license' --repo $REPO"
             fi
           fi
 

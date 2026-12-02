@@ -62,10 +62,12 @@ def render_readme(name, number, sha, fields):
     lines = [f"# {name}", "",
              f"Submitted in issue #{number}. Data: https://huggingface.co/datasets/{HF_REPO}/tree/{sha}/{name}", ""]
     for f in form.FIELDS:
-        if f == "Task name" or not fields.get(f, "").strip():
+        if f in ("Task name", "License") or not fields.get(f, "").strip():
             continue
         lines += [f"## {f}", "", fields[f].strip(), ""]
-    lines += ["The submitter agreed to the Apache-2.0 license and confirmed that the model outputs were generated entirely by the model.", "",
+    lic = form.license_of(fields)
+    lines += ["## License", "", lic if form.is_permissive(lic) else f"{lic} (not one of the permissive licenses: {', '.join(form.PERMISSIVE)})", ""]
+    lines += ["The submitter agreed to release the submission under this license and confirmed that the model outputs were generated entirely by the model.", "",
               CANARY, ""]
     return "\n".join(lines)
 

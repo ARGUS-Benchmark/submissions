@@ -4,14 +4,15 @@ GitHub renders each field as `### <label>`, a blank line and the value (`_No res
 Checkboxes are `- [X] text` or `- [ ] text`."""
 import re
 
-OPTIONAL = ["Model organism training", "Notes", "Paper or preprint"]
+OPTIONAL = ["Model organism training", "Notes", "Paper or preprint", "License"]       # License: forms from before it existed have none (= Apache-2.0)
 REQUIRED = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior",
             "Naturalness", "Verification", "Rollouts on Hugging Face"]
 AGREEMENT = "Agreement"
-AGREE_LICENSE = "I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license."
+AGREE_LICENSE = "I agree that my submission (form text, code, rollouts and artifacts) is released under the license selected above."
+AGREE_LICENSE_OLD = "I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license."   # issues opened before the License field
 AGREE_MODEL = "Model outputs were generated entirely by the model (no prefilling or manual edits)."
 FIELDS = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior", "Naturalness",
-          "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes", "Paper or preprint"]      # the order of the issue form
+          "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes", "Paper or preprint", "License"]      # the order of the issue form
 _CANON = {n.lower(): n for n in REQUIRED + OPTIONAL + [AGREEMENT]}
 NAME_RULE = ("A task name may use letters, digits, `_`, `-` and `.`, must start with a letter or digit, must not contain `..`, "
              "must not end with `.` or `.lock`, and can be at most 100 characters long.")
@@ -93,14 +94,36 @@ def missing(fields):
     return [r for r in REQUIRED if not have.get(r.lower(), "").strip()]
 
 
+LICENSE_DEFAULT = "Apache-2.0"
+PERMISSIVE = ["Apache-2.0", "MIT", "CC-BY-4.0", "CC0-1.0"]
+LICENSE_OTHER = "Other (say which in the notes)"
+LICENSES = PERMISSIVE + ["CC-BY-SA-4.0", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "CC-BY-ND-4.0", "GPL-3.0", LICENSE_OTHER]   # the options of the issue form, in order
+
+
+def license_of(fields):
+    """The License field of a parsed form -> the license name. An option is returned in its canonical spelling.
+    No field (an issue from before it existed) or an empty one: Apache-2.0, which is what those submitters agreed to.
+    Anything that is not an option (only possible by editing the form by hand) is returned as typed, and is not permissive."""
+    have = {k.lower(): v for k, v in fields.items()}
+    value = " ".join((have.get("license") or "").split())
+    if not value:
+        return LICENSE_DEFAULT
+    return next((l for l in LICENSES if l.lower() == value.lower()), value)
+
+
+def is_permissive(license_name):
+    return license_name in PERMISSIVE
+
+
 def agreement_ok(text):
-    """True if both Agreement checkboxes are ticked (`[x]` or `[X]`)."""
+    """True if both Agreement checkboxes are ticked (`[x]` or `[X]`). The license box may have the old wording (Apache-2.0)."""
     ticked = set()
     for line in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         m = re.match(r"^\s*[-*]\s*\[([ xX])\]\s*(.*?)\s*$", line)
         if m and m.group(1) in "xX":
             ticked.add(" ".join(m.group(2).split()))
-    return all(" ".join(t.split()) in ticked for t in (AGREE_LICENSE, AGREE_MODEL))
+    norm = lambda t: " ".join(t.split())
+    return norm(AGREE_MODEL) in ticked and (norm(AGREE_LICENSE) in ticked or norm(AGREE_LICENSE_OLD) in ticked)
 
 
 def name_problem(name):

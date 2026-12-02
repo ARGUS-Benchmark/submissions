@@ -105,12 +105,31 @@ body:
       description: If this submission is part of a paper (or project), please include the link to it here.
     validations:
       required: false
+  - type: dropdown
+    id: license
+    attributes:
+      label: License
+      description: The license of your submission (form text, code, rollouts and artifacts). Permissive licenses (the first four) are preferred. Others are accepted but flagged for the organizers. If you choose Other, say which license in the notes.
+      options:
+        - Apache-2.0
+        - MIT
+        - CC-BY-4.0
+        - CC0-1.0
+        - CC-BY-SA-4.0
+        - CC-BY-NC-4.0
+        - CC-BY-NC-SA-4.0
+        - CC-BY-ND-4.0
+        - GPL-3.0
+        - Other (say which in the notes)
+      default: 0
+    validations:
+      required: true
   - type: checkboxes
     id: agreement
     attributes:
       label: Agreement
       options:
-        - label: I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license.
+        - label: I agree that my submission (form text, code, rollouts and artifacts) is released under the license selected above.
           required: true
         - label: Model outputs were generated entirely by the model (no prefilling or manual edits).
           required: true

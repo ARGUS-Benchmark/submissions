@@ -26,7 +26,8 @@ class Stop(Exception):
 class Result:
     def __init__(self, task):
         self.d = {"task": task, "ok": True, "checks": [], "hf_sha": None, "rollouts": [], "sampled": False, "notes": [],
-                  "joined_dir": None, "verifier_should_run": False, "verifier_uses_llm": False}
+                  "joined_dir": None, "verifier_should_run": False, "verifier_uses_llm": False,
+                  "license": form.LICENSE_DEFAULT}
 
     def passed(self, name, details=()):
         self.d["checks"].append({"name": name, "ok": True, "details": list(details)})
@@ -403,6 +404,7 @@ def _check_steps(res, args):
         res.fail("Form is filled in", f"The issue is larger than {MAX_BODY_BYTES // 1000} KB. The form is text only: shorten it, and put data on Hugging Face.")
     text = body_path.read_text(encoding="utf-8", errors="replace")
     fields = form.parse(text)
+    res.d["license"] = form.license_of(fields)          # recorded whatever happens next; a non-permissive license never fails the check
     # The checks that only need the form all run, so a submitter sees every problem at once. A field that is empty is reported once, by the first.
     empty = set(form.missing(fields))
     for needs, step in ((None, _check_form), ({"Task name"}, _check_name),

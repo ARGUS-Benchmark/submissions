@@ -12,6 +12,7 @@ import pytest
 yaml = pytest.importorskip("yaml")
 WF = Path(__file__).parents[2] / ".github" / "workflows"
 LABELS = ("checks passed", "checks failed", "needs judge run")
+NONPERM = "non-permissive license"
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="jq is needed to run the workflow steps")
 
 
@@ -113,18 +114,18 @@ def run_step(tmp_path, script, env=None, files=None):
 
 
 @needs_jq
-def test_reset_removes_the_three_labels_first(tmp_path):
+def test_reset_removes_the_check_labels_and_the_license_label_first(tmp_path):
     script = step("submission", "reset", "Remove the labels of the previous check")["run"]
     rc, calls, _ = run_step(tmp_path, script, {"N": "12"})
     assert rc == 0
-    assert calls == [f"api --method DELETE repos/o/r/issues/12/labels/{l.replace(' ', '%20')}" for l in LABELS]
+    assert calls == [f"api --method DELETE repos/o/r/issues/12/labels/{l.replace(' ', '%20')}" for l in (*LABELS, NONPERM)]
 
 
 @needs_jq
 def test_reset_ignores_a_label_that_is_missing_but_not_other_errors(tmp_path):
     script = step("submission", "reset", "Remove the labels of the previous check")["run"]
     rc, calls, _ = run_step(tmp_path, script, {"N": "12", "GH_MISSING": "needs%20judge"})
-    assert rc == 0 and len(calls) == 3
+    assert rc == 0 and len(calls) == 4
     rc, calls, err = run_step(tmp_path, script, {"N": "12", "GH_BROKEN": "1"})
     assert rc == 1 and "403" in err
     assert run_step(tmp_path, script, {"N": "12; rm -rf /"})[0] == 1
@@ -234,3 +235,53 @@ def test_every_shell_step_is_valid_bash(tmp_path):
                     p.write_text(s["run"])
                     r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
                     assert r.returncode == 0, (f.name, job, s.get("name"), r.stderr)
+
+
+# ---- the license label ----
+
+def license_run(tmp_path, non_permissive, env=None):
+    script = step("submission", "report", "Set the license label")["run"]
+    status = json.dumps({"state": "success", "description": "d", "label": "checks passed", "non_permissive": non_permissive})
+    return run_step(tmp_path, script, {"N": "12", **(env or {})}, {"status.json": status})
+
+
+@needs_jq
+def test_license_label_is_added_only_for_a_non_permissive_license(tmp_path):
+    rc, calls, _ = license_run(tmp_path, True)
+    assert rc == 0 and calls == ["issue edit 12 --repo o/r --add-label non-permissive license"]
+    rc, calls, _ = license_run(tmp_path, False)
+    assert rc == 0 and calls == []                       # nothing to add; reset already removed a stale label
+
+
+def test_license_label_step_runs_after_the_result_label():
+    names = [s.get("name") for s in steps("submission", "report")]
+    assert names.index("Post the comment, set the label and the status") < names.index("Set the license label")
+
+
+@needs_jq
+def test_a_missing_license_label_only_warns(tmp_path):
+    """`gh issue edit --add-label` fails when the label does not exist in the repository. That must not fail the run."""
+    script = step("submission", "report", "Set the license label")["run"]
+    (tmp_path / "bin").mkdir()
+    stub = STUB.replace('esac\nexit 0', '  "issue edit"*) echo "gh: could not add label: not found" >&2; exit 1 ;;\nesac\nexit 0')
+    assert stub != STUB
+    gh = tmp_path / "bin" / "gh"
+    gh.write_text(stub)
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    (tmp_path / "status.json").write_text(json.dumps({"non_permissive": True}))
+    (tmp_path / "script.sh").write_text(script)
+    (tmp_path / "gh.log").write_text("")
+    e = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GH_LOG": str(tmp_path / "gh.log"), "REPO": "o/r", "N": "12", "HOME": str(tmp_path)}
+    r = subprocess.run(["bash", "-e", str(tmp_path / "script.sh")], cwd=tmp_path, env=e, capture_output=True, text=True)
+    assert r.returncode == 0 and "::warning::" in r.stdout and "gh label create" in r.stdout
+
+
+@needs_jq
+def test_license_label_step_ignores_a_bad_issue_number(tmp_path):
+    rc, calls, _ = license_run(tmp_path, True, {"N": "1; x"})
+    assert rc == 1 and calls == []
+
+
+def test_the_license_label_does_not_change_the_three_result_labels(tmp_path):
+    script = step("submission", "report", "Post the comment, set the label and the status")["run"]
+    assert "non-permissive" not in script

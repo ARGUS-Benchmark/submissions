@@ -7,10 +7,11 @@ import os
 import re
 from pathlib import Path
 
-from . import MARKER, report
+from . import MARKER, form, report
 
 MATCH_CHECK = "Verifier matches labels"
 LABEL_PASSED, LABEL_FAILED, LABEL_JUDGE = "checks passed", "checks failed", "needs judge run"
+LABEL_NONPERMISSIVE = "non-permissive license"      # separate from the three above: it does not depend on the result
 STATUS_CONTEXT = "ARGUS submission check"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _VIEWER = report._VIEWER
@@ -43,7 +44,8 @@ def _validate(rep):
 
     out = {"task": text(rep.get("task", "?"), 200), "ok": flag("ok"), "sampled": flag("sampled"),
            "verifier_should_run": flag("verifier_should_run"), "verifier_uses_llm": flag("verifier_uses_llm"),
-           "notes": strings(rep.get("notes", []), 200), "checks": [], "rollouts": []}
+           "notes": strings(rep.get("notes", []), 200), "checks": [], "rollouts": [],
+           "license": text(rep.get("license", form.LICENSE_DEFAULT), 100) or form.LICENSE_DEFAULT}
     sha = rep.get("hf_sha")
     out["hf_sha"] = sha if isinstance(sha, str) and _SHA.match(sha) else None
     if not isinstance(rep.get("checks"), list):
@@ -144,11 +146,16 @@ def finalize(report_path, verdicts_path, run_url=None):
 
 def finalize_with_label(report_path, verdicts_path, run_url=None):
     """-> (comment markdown, status state, status description, the label the issue gets: `checks passed`, `needs judge run` or `checks failed`)"""
+    return finalize_full(report_path, verdicts_path, run_url)[:4]
+
+
+def finalize_full(report_path, verdicts_path, run_url=None):
+    """-> finalize_with_label's four values and a fifth: True if the issue gets the label `non-permissive license` (whatever the result of the check)"""
     try:
         rep = _validate(json.loads(Path(report_path).read_text()))
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
         return _fixed("The check did not produce a usable report. A maintainer will look; editing the issue re-runs the check."), \
-            "failure", "The check did not produce a report", LABEL_FAILED
+            "failure", "The check did not produce a report", LABEL_FAILED, False
     verdicts = None
     try:
         verdicts = json.loads(Path(verdicts_path).read_text())
@@ -165,12 +172,12 @@ def finalize_with_label(report_path, verdicts_path, run_url=None):
     else:
         first = next((c["name"] for c in rep["checks"] if not c["ok"]), "check")
         state, desc, label = "failure", "Failed: " + " ".join(first.split())[:80], LABEL_FAILED
-    return report.render(rep), state, desc[:140], label
+    return report.render(rep), state, desc[:140], label, not form.is_permissive(rep["license"])
 
 
 def cmd_finalize(args):
-    md, state, desc, label = finalize_with_label(args.report, args.verdicts, run_url_from_env(os.environ))
+    md, state, desc, label, nonperm = finalize_full(args.report, args.verdicts, run_url_from_env(os.environ))
     Path(args.out_md).write_text(md)
-    Path(args.out_status).write_text(json.dumps({"state": state, "description": desc, "label": label}))
+    Path(args.out_status).write_text(json.dumps({"state": state, "description": desc, "label": label, "non_permissive": nonperm}))
     print(f"finalize: {state}: {desc}")
     return 0

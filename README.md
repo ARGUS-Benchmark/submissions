@@ -32,7 +32,10 @@ When the check passes, an organizer will start the review, creating a pull reque
 
 ## License
 
-Apache-2.0 (form text, code, rollouts, artifacts).
+The default is Apache-2.0. In the form you choose the license of your submission (form text, code, rollouts, artifacts).
+Permissive licenses are preferred: Apache-2.0, MIT, CC-BY-4.0 and CC0-1.0. Other licenses are accepted too, and are flagged for the organizers.
+
+The code and docs of this repository are Apache-2.0 (see `LICENSE`).
 
 ## Contact
 

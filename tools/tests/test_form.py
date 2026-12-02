@@ -198,6 +198,6 @@ def test_author_entries_have_the_name_from_the_line():
 
 
 def test_paper_field_is_optional_and_after_notes():
-    assert "Paper or preprint" in form.OPTIONAL and form.FIELDS[-2:] == ["Notes", "Paper or preprint"]
+    assert "Paper or preprint" in form.OPTIONAL and form.FIELDS[-3:] == ["Notes", "Paper or preprint", "License"]
     f = form.parse(issue_body(Paper_or_preprint="https://arxiv.org/abs/2610.10203"))
     assert f["Paper or preprint"] == "https://arxiv.org/abs/2610.10203" and form.missing(f) == []

@@ -89,6 +89,15 @@ def recorded_sha(comment):
     return m.group(1) if m else None
 
 
+def license_note(license_name):
+    """The line for the comment when the license is not one of the permissive ones, else None."""
+    if form.is_permissive(license_name):
+        return None
+    shown = "a license named in the Notes field (Other)" if license_name == form.LICENSE_OTHER else san(license_name, 100)
+    return (f"**Note: this task is licensed under {shown}, which is not one of the permissive licenses "
+            f"({', '.join(form.PERMISSIVE)}). This does not block the submission; the organizers will note it.**")
+
+
 def render(result):
     task = result.get("task")
     name = f": {san(task, 100)}" if task and task != "?" else ""
@@ -98,6 +107,9 @@ def render(result):
     sha = result.get("hf_sha")
     if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
         head += [SHA_MARKER.format(sha), f"Hugging Face data checked at commit `{sha[:7]}`.", ""]
+    lic = license_note(result.get("license") or form.LICENSE_DEFAULT)
+    if lic:
+        head += [lic, ""]
     if needs_judge:
         head += [LLM_JUDGE_TEXT, ""]
     mid = []

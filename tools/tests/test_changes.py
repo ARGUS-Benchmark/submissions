@@ -257,7 +257,7 @@ def test_finalize_command_writes_the_label(tmp_path, fake_hf):
     _, _, out = _llm_report(tmp_path, fake_hf)
     assert cli.main(["finalize", "--report", str(out / "report.json"), "--verdicts", str(tmp_path / "none.json"),
                      "--out-md", str(tmp_path / "c.md"), "--out-status", str(tmp_path / "s.json")]) == 0
-    assert json.loads((tmp_path / "s.json").read_text()) == {"state": "pending", "description": "Waiting for an organizer to run the LLM judge", "label": "needs judge run"}
+    assert json.loads((tmp_path / "s.json").read_text()) == {"state": "pending", "description": "Waiting for an organizer to run the LLM judge", "label": "needs judge run", "non_permissive": False}
 
 
 # ---- 8. the model revision in the rollout headers ----
