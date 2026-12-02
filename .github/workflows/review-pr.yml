@@ -7,7 +7,7 @@ name: review-pr
 #
 # It only starts when the issue has `checks passed` and is not labelled `accepted` or `rejected`, and it copies the files of exactly the Hugging Face
 # commit that the check recorded in its comment. If the Hugging Face pull request has changed since, it refuses and says so on the issue.
-# It also refuses when the branch task/<name> has an open pull request for another issue (two submissions with one task name).
+# It also refuses when the branch task/<name> has an open pull request for an older issue (first come, first served for a task name).
 # Exit codes of `argus_ci review-files` / `review-pr-text`: 0 ok, 3 refused (the reason is posted on the issue), 4 nothing to do, anything else a failure.
 #
 # Repository setting needed once: Settings > Actions > General > Workflow permissions >

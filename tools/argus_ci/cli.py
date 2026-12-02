@@ -337,7 +337,7 @@ REVISION_CHECK = "Rollouts use the model revision from the form"
 
 
 def _check_unique_name(res, fields, issue_number, repo):
-    """No other open issue with the label `submission` may use the same task name (case-insensitive)."""
+    """First come, first served: no OLDER open issue (lower number) with the label `submission` may use the same task name (case-insensitive)."""
     name = fields["Task name"].strip()
     if issue_number is None or form.name_problem(name):
         return
@@ -346,7 +346,7 @@ def _check_unique_name(res, fields, issue_number, repo):
         res.note("GitHub could not be reached, so it was not checked whether another open submission uses the task name.")
         return
     for number, body in sorted(others):
-        if number != issue_number and form.parse(body).get("Task name", "").strip().lower() == name.lower():
+        if number < issue_number and form.parse(body).get("Task name", "").strip().lower() == name.lower():
             res.fail(UNIQUE_CHECK, f"The task name `{name}` is already used by issue #{number}. Pick another name, or edit that issue.")
     res.passed(UNIQUE_CHECK)
 

@@ -71,9 +71,9 @@ def prepare(body, number, opener, out_dir, old_pr_body=None, open_pr=None):
     out = Path(out_dir)
     name = (out / "name.txt").read_text().strip()
     sha = (out / "sha.txt").read_text().strip()
-    if old_pr_body is not None:                    # the branch task/<name> has an open pull request: it must be this issue's
+    if old_pr_body is not None:                    # the branch task/<name> has an open pull request: refuse if it belongs to an older issue
         found = decide.CLOSES.findall(old_pr_body)
-        if not found or int(found[-1]) != number:
+        if not found or int(found[-1]) < number:        # first come, first served: only an older issue's pull request blocks the name
             who = f"issue #{int(found[-1])}" if found else "another issue"
             raise review.Refusal(f"The review branch `task/{name}` already has an open pull request{f' #{open_pr}' if open_pr else ''} for {who}. "
                                  "Two submissions cannot use the same task name: one of them has to pick another name (edit the issue).")

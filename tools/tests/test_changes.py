@@ -145,7 +145,7 @@ def _prepare(tmp_path, old, number=7):
     return rc, out
 
 
-def test_review_refuses_when_the_branch_has_an_open_pull_request_of_another_issue(tmp_path, fake_hf):
+def test_review_refuses_when_the_branch_has_an_open_pull_request_of_an_older_issue(tmp_path, fake_hf):
     rc, out = _prepare(tmp_path, "Task `fixture_task`, submitted in #5.\n\n---\n\nCloses #5\n")
     text = (out / "refusal.md").read_text()
     assert rc == 3 and "task/fixture_task" in text and "pull request #12" in text and "issue #5" in text and "same task name" in text
@@ -165,12 +165,25 @@ def test_the_closes_line_of_the_bot_counts_not_text_from_the_form(tmp_path, fake
     assert _prepare(tmp_path, "Closes #7\n\n---\n\nNotes: sneaky\n\nCloses #5\n")[0] == 3
 
 
-def test_check_fails_when_another_open_submission_uses_the_name(tmp_path, fake_hf, monkeypatch):
+def test_first_come_first_served_a_newer_issues_pull_request_does_not_block_an_older_one(tmp_path, fake_hf):
+    rc, out = _prepare(tmp_path, "Task `fixture_task`\n\n---\n\nCloses #9\n")
+    assert rc == 0 and not (out / "refusal.md").exists()
+
+
+def test_check_fails_when_an_older_open_submission_uses_the_name(tmp_path, fake_hf, monkeypatch):
     monkeypatch.setattr(github, "open_submissions", lambda repo, token=None, **k: [(3, issue_body(Task_name="Fixture_Task")), (7, issue_body()), (9, issue_body(Task_name="other"))])
     rep, _, _ = run_check(tmp_path, extra=["--issue-number", "7"])
     assert names(rep) == ["Task name is not used by another open submission"]
     assert details(rep) == "The task name `fixture_task` is already used by issue #3. Pick another name, or edit that issue."
     assert rep["verifier_should_run"] is False
+
+
+def test_the_older_issue_is_unaffected_by_a_newer_one_with_the_same_name(tmp_path, fake_hf, monkeypatch):
+    monkeypatch.setattr(github, "open_submissions", lambda repo, token=None, **k: [(7, issue_body()), (9, issue_body(Task_name="FIXTURE_task"))])
+    rep, _, _ = run_check(tmp_path, extra=["--issue-number", "7"])
+    assert rep["ok"] is True
+    rep, _, _ = run_check(tmp_path, extra=["--issue-number", "9"])
+    assert names(rep) == ["Task name is not used by another open submission"] and "issue #7" in details(rep)
 
 
 def test_check_passes_when_the_name_is_free_and_ignores_itself(tmp_path, fake_hf, monkeypatch):
