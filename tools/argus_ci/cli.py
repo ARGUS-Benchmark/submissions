@@ -405,6 +405,9 @@ def _check_steps(res, args):
     text = body_path.read_text(encoding="utf-8", errors="replace")
     fields = form.parse(text)
     res.d["license"] = form.license_of(fields)          # recorded whatever happens next; a non-permissive license never fails the check
+    harbor = form.harbor_problem(fields.get("Harbor environment"))
+    if harbor:
+        res.note(harbor)
     # The checks that only need the form all run, so a submitter sees every problem at once. A field that is empty is reported once, by the first.
     empty = set(form.missing(fields))
     for needs, step in ((None, _check_form), ({"Task name"}, _check_name),

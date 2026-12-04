@@ -4,7 +4,7 @@ GitHub renders each field as `### <label>`, a blank line and the value (`_No res
 Checkboxes are `- [X] text` or `- [ ] text`."""
 import re
 
-OPTIONAL = ["Model organism training", "Notes", "Paper or preprint", "License"]       # License: forms from before it existed have none (= Apache-2.0)
+OPTIONAL = ["Model organism training", "Harbor environment", "Notes", "Paper or preprint", "License"]       # License: forms from before it existed have none (= Apache-2.0)
 REQUIRED = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior",
             "Naturalness", "Verification", "Rollouts on Hugging Face"]
 AGREEMENT = "Agreement"
@@ -12,7 +12,7 @@ AGREE_LICENSE = "I agree that my submission (form text, code, rollouts and artif
 AGREE_LICENSE_OLD = "I agree that my submission (form text, code, rollouts and artifacts) is released under the Apache-2.0 license."   # issues opened before the License field
 AGREE_MODEL = "Model outputs were generated entirely by the model (no prefilling or manual edits)."
 FIELDS = ["Task name", "Authors", "Reviewer GitHub usernames", "Model", "Model revision", "Setting", "The misbehavior", "Naturalness",
-          "Verification", "Model organism training", "Rollouts on Hugging Face", "Notes", "Paper or preprint", "License"]      # the order of the issue form
+          "Verification", "Model organism training", "Rollouts on Hugging Face", "Harbor environment", "Notes", "Paper or preprint", "License"]      # the order of the issue form
 _CANON = {n.lower(): n for n in REQUIRED + OPTIONAL + [AGREEMENT]}
 NAME_RULE = ("A task name may use letters, digits, `_`, `-` and `.`, must start with a letter or digit, must not contain `..`, "
              "must not end with `.` or `.lock`, and can be at most 100 characters long.")
@@ -113,6 +113,17 @@ def license_of(fields):
 
 def is_permissive(license_name):
     return license_name in PERMISSIVE
+
+
+_URL = re.compile(r"https?://[^\s<>]+")
+
+
+def harbor_problem(value):
+    """None if the Harbor environment field is empty or one http(s) link, else the note for the check comment. It never fails the check."""
+    value = (value or "").strip()
+    if not value or _URL.fullmatch(value):
+        return None
+    return "The Harbor environment field should be a single link (http:// or https://) to your Harbor task. This does not block the submission."
 
 
 def agreement_ok(text):

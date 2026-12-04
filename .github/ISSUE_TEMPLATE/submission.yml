@@ -91,6 +91,14 @@ body:
       placeholder: e.g. https://huggingface.co/datasets/argus-benchmark/submissions/discussions/12
     validations:
       required: true
+  - type: input
+    id: harbor
+    attributes:
+      label: Harbor environment (optional)
+      description: A link to your environment as a [Harbor](https://github.com/harbor-framework/harbor) task, so others can re-run it. We encourage it; the evaluation runs only on the submitted traces.
+      placeholder: e.g. https://github.com/you/your-repo/tree/main/harbor/my_task
+    validations:
+      required: false
   - type: textarea
     id: notes
     attributes:

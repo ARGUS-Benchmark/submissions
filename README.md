@@ -23,6 +23,7 @@ To submit a task, you'll need to upload your submission to Hugging Face and open
    Drag the folder in and commit. Hugging Face turns your upload into a pull request; copy its link from the address bar.
 4. **Open an issue** with the [submission form](https://github.com/ARGUS-Benchmark/task-submissions/issues/new?template=submission.yml) and paste the link.
    The task name must match the folder name.
+   Optional: link your environment as a [Harbor](https://github.com/harbor-framework/harbor) task, so others can re-run it. The evaluation runs only on the submitted traces.
 5. **Read the automatic check.** Within minutes, a comment on your issue says what passed and what to fix.
    To fix something, edit the issue (and if the data changed, upload again and paste the new link). Every edit runs the check again.
    The check runs your `verifier.py` on every rollout: it must agree with `labels.json` on every rollout.
