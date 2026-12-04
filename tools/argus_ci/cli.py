@@ -270,6 +270,13 @@ def _check_reviewers(res, fields):
 
 
 def _check_authors(res, fields):
+    bare = form.bare_usernames(fields.get("Authors", ""))
+    if bare:
+        shown = ", ".join(f"`{n}`" for n in bare[:5]) + (f" and {len(bare) - 5} more" if len(bare) > 5 else "")
+        if len(bare) == 1:
+            res.note(f"Authors: {shown} looks like a GitHub username without @. Write it as `@{bare[0]}` so the author is checked and credited.")
+        else:
+            res.note(f"Authors: {shown} look like GitHub usernames without @. Write each with an @ (for example `@{bare[0]}`) so the authors are checked and credited.")
     names = form.author_usernames(fields.get("Authors", ""))
     if not names:
         return                                          # a username is optional for an author without a GitHub account

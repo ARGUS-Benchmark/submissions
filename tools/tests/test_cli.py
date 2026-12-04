@@ -246,3 +246,15 @@ def test_fetch_downloads_everything(tmp_path, fake_hf, capsys):
 def test_fetch_rejects_a_bad_task_name(tmp_path, fake_hf):
     with pytest.raises(SystemExit):
         cli.main(["fetch", "--link", LINK, "--task", "../x", "--dest", str(tmp_path / "d")])
+
+
+def test_check_notes_an_author_username_without_at(tmp_path, fake_hf):
+    rep, md, _ = run_check(tmp_path, Authors="Jane Doe, Some University, janedoe")
+    assert rep["ok"] is True, rep["checks"]
+    assert "Authors: `janedoe` looks like a GitHub username without @. Write it as `@janedoe` so the author is checked and credited." in rep["notes"]
+
+
+def test_check_no_note_for_authors_with_at_or_without_username(tmp_path, fake_hf):
+    for authors in ("Jane Doe, Tel Aviv University", "Jane Doe, TAU, @test-author"):
+        rep, _, _ = run_check(tmp_path, Authors=authors)
+        assert not any(n.startswith("Authors:") for n in rep["notes"])

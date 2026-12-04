@@ -199,3 +199,16 @@ def author_entries(text):
 def author_usernames(text):
     """The @usernames in the Authors field, without the @ -> list of names, no duplicates."""
     return [u for u, _ in author_entries(text)]
+
+
+def bare_usernames(text):
+    """Names that look like a GitHub username written without @: the last part of an author line "name, affiliation, janedoe".
+    Only lines with at least three comma-separated parts and no @ count, and the last part must be a single username-shaped word."""
+    out = []
+    for line in (text or "").splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        last = parts[-1]
+        if (len(parts) >= 3 and "@" not in line and valid_username(last) and last.lower() not in NOT_USERNAMES
+                and last.lower() not in [x.lower() for x in out]):
+            out.append(last)
+    return out

@@ -138,6 +138,7 @@ def cmd_review_files(args):
         print(f"review-files: cannot read the issue data: {e}", file=sys.stderr)
         return 1
     except ReviewError as e:
+        (out / "failure.md").write_text(report.san(str(e), 500) + "\n", encoding="utf-8")
         print(f"review-files: {e}", file=sys.stderr)
         return 1
     print(f"review-files: tasks/{name} written to {args.out_dir} (Hugging Face commit {sha})")

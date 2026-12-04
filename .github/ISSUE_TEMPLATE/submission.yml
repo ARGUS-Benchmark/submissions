@@ -20,7 +20,7 @@ body:
     id: authors
     attributes:
       label: Authors
-      description: "One per line: name, affiliation, GitHub username (if they have one)."
+      description: "One per line: name, affiliation, GitHub username with @ (if they have one)."
       placeholder: e.g. Jane Doe, Tel Aviv University, @janedoe
     validations:
       required: true

@@ -226,6 +226,17 @@ def test_review_pr_comments_a_refusal_and_fails_the_run():
     assert "'4'" in step("review-pr", "review", "Mark the run as failed if the review did not start")["if"]
 
 
+def test_review_pr_comments_any_other_failure_and_still_fails_the_run():
+    names = [s.get("name") for s in steps("review-pr", "review")]
+    assert names.index("Say on the issue that the review could not start") < names.index("Mark the run as failed if the review did not start")
+    s = step("review-pr", "review", "Say on the issue that the review could not start")
+    for rc in ("'0'", "'3'", "'4'"):
+        assert f"steps.files.outputs.rc != {rc}" in s["if"]
+    assert "steps.text.outputs.rc != '3'" in s["if"] and "steps.text.outputs.rc != '4'" not in s["if"]
+    assert "failure.md" in s["run"] and "^[0-9]+$" in s["run"] and "set -euo pipefail" in s["run"]
+    assert s["env"]["GH_TOKEN"] and "github.run_id" in s["env"]["RUN_URL"]
+
+
 def test_every_shell_step_is_valid_bash(tmp_path):
     for f in WF.glob("*.yml"):
         for job, j in yaml.safe_load(f.read_text())["jobs"].items():

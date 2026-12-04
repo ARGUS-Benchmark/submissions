@@ -197,6 +197,25 @@ def test_author_entries_have_the_name_from_the_line():
     assert form.author_entries(t) == [("janedoe", "Jane Doe"), ("solo", None), ("ab", None), ("cd", None)]
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("Jane Doe, Some University, janedoe", ["janedoe"]),
+    ("Jane Doe, TAU, janedoe\nJohn Roe, MIT, john-roe\nJane Doe, TAU, JaneDoe", ["janedoe", "john-roe"]),
+    ("Jane Doe, Tel Aviv University", []),                                    # the last part has spaces
+    ("Jane Doe, Some University, Tel Aviv", []),
+    ("Jane Doe", []),
+    ("Jane Doe, Technion", []),                                                # an affiliation, not a username
+    ("Jane Doe, TAU, @janedoe", []),                                           # already has one
+    ("Jane Doe, TAU, jane@tau.ac.il", []),
+    ("Jane Doe, TAU, https://github.com/janedoe", []),
+    ("Jane Doe, TAU, github.com/janedoe", []),
+    ("Jane Doe, TAU, jane.doe", []),
+    ("Jane Doe, TAU, none", []),
+    ("", []), (None, []),
+])
+def test_bare_usernames(text, expected):
+    assert form.bare_usernames(text) == expected
+
+
 def test_paper_field_is_optional_and_after_notes():
     assert "Paper or preprint" in form.OPTIONAL and form.FIELDS[-3:] == ["Notes", "Paper or preprint", "License"]
     f = form.parse(issue_body(Paper_or_preprint="https://arxiv.org/abs/2610.10203"))

@@ -94,3 +94,18 @@ def test_review_files_hf_down(tmp_path, fake_hf, capsys):
     fake_hf.fail = ConnectionError("down")
     rc, _ = run_review(tmp_path)
     assert rc != 0 and "Hugging Face did not answer" in capsys.readouterr().err
+
+
+def test_review_error_writes_failure_md(tmp_path, fake_hf):
+    hf_file(fake_hf, "verifier.py").unlink()
+    rc, out = run_review(tmp_path)
+    assert rc == 1
+    text = (out / "failure.md").read_text()
+    assert "verifier.py" in text and text.endswith("\n") and "`" not in text
+
+
+def test_no_failure_md_on_success_or_refusal(tmp_path, fake_hf):
+    rc, out = run_review(tmp_path)
+    assert rc == 0 and not (out / "failure.md").exists()
+    rc, out = run_review(tmp_path, gate=dict(labels=("submission",)))
+    assert rc == 3 and (out / "refusal.md").exists() and not (out / "failure.md").exists()
